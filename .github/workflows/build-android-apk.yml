@@ -1,0 +1,160 @@
+name: Build Android APK (CueFlow)
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout CueFlow source
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Prepare web assets in www/
+        run: |
+          mkdir -p /tmp/cueflow-android/www
+          cp index.html manifest.webmanifest sw.js /tmp/cueflow-android/www/
+          cp -r icons styles src vendor /tmp/cueflow-android/www/
+
+      - name: Initialize Capacitor Android project
+        working-directory: /tmp/cueflow-android
+        run: |
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          npx cap init "CueFlow 提詞機" "com.cueflow.teleprompter" --web-dir www
+          npx cap add android
+
+      - name: Configure Android permissions, icons, and WebView camera access
+        working-directory: /tmp/cueflow-android
+        run: |
+          python3 - <<'PY'
+          import os, re, shutil, subprocess
+
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          with open(manifest_path, "r", encoding="utf-8") as f:
+              xml = f.read()
+
+          perms = [
+              '<uses-permission android:name="android.permission.CAMERA" />',
+              '<uses-permission android:name="android.permission.RECORD_AUDIO" />',
+              '<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />',
+              '<uses-feature android:name="android.hardware.camera" android:required="false" />',
+              '<uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />',
+              '<uses-feature android:name="android.hardware.microphone" android:required="false" />',
+          ]
+          inject = "\n    ".join([p for p in perms if p not in xml])
+          if inject:
+              xml = xml.replace("<application", inject + "\n\n    <application", 1)
+          with open(manifest_path, "w", encoding="utf-8") as f:
+              f.write(xml)
+
+          # Keep screen awake and request runtime CAMERA + RECORD_AUDIO permissions
+          # (Capacitor 6's built-in BridgeWebChromeClient handles both WebView camera/mic
+          # grants AND native <input type="file"> pickers for importing scripts!)
+          main_java = "android/app/src/main/java/com/cueflow/teleprompter/MainActivity.java"
+          java_code = '''package com.cueflow.teleprompter;
+
+          import android.Manifest;
+          import android.content.pm.PackageManager;
+          import android.os.Bundle;
+          import android.view.WindowManager;
+          import androidx.core.app.ActivityCompat;
+          import androidx.core.content.ContextCompat;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              private static final int REQ_MEDIA = 1001;
+
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+                  String[] needed = new String[] {
+                      Manifest.permission.CAMERA,
+                      Manifest.permission.RECORD_AUDIO
+                  };
+                  boolean ask = false;
+                  for (String p : needed) {
+                      if (ContextCompat.checkSelfPermission(this, p) != PackageManager.PERMISSION_GRANTED) {
+                          ask = true;
+                      }
+                  }
+                  if (ask) {
+                      ActivityCompat.requestPermissions(this, needed, REQ_MEDIA);
+                  }
+              }
+          }
+          '''
+          import textwrap
+          os.makedirs(os.path.dirname(main_java), exist_ok=True)
+          with open(main_java, "w", encoding="utf-8") as f:
+              f.write(textwrap.dedent(java_code).lstrip())
+
+          # Replace launcher icons with CueFlow icon-512.png across densities
+          src_icon = "www/icons/icon-512.png"
+          densities = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          if shutil.which("convert"):
+              for folder, px in densities.items():
+                  d = os.path.join("android/app/src/main/res", folder)
+                  os.makedirs(d, exist_ok=True)
+                  for name in ("ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"):
+                      subprocess.run(["convert", src_icon, "-resize", f"{px}x{px}", os.path.join(d, name)], check=True)
+          PY
+
+      - name: Sync Capacitor & Build APK
+        working-directory: /tmp/cueflow-android
+        run: |
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Copy APK to workspace
+        run: |
+          cp /tmp/cueflow-android/android/app/build/outputs/apk/debug/app-debug.apk CueFlow-Android.apk
+          ls -lh CueFlow-Android.apk
+
+      - name: Upload APK as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CueFlow-Android-APK
+          path: CueFlow-Android.apk
+
+      - name: Publish latest GitHub Release with CueFlow-Android.apk
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: "CueFlow 提詞機 — Android APK"
+          body: |
+            Download **CueFlow-Android.apk** on your Android phone and tap it to install directly.
+            (Android may ask once to allow installing from your browser/Files app — that is normal for direct APK installs outside Google Play.)
+
+            For **iPhone / iPad**, open the live HTTPS web link in Safari and tap **Share → Add to Home Screen**.
+          files: CueFlow-Android.apk
+          make_latest: "true"

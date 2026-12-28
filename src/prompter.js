@@ -1,0 +1,330 @@
+import { decorateForPrompter, estimateReadSeconds, stripHtml, DEFAULT_SCRIPT_SETTINGS } from './utils.js';
+
+/**
+ * Smooth 60fps requestAnimationFrame teleprompter engine.
+ * Supports variable speed, progress scrubbing, eye-line focus bar with dimming,
+ * horizontal/vertical mirror mode, countdown timer, elapsed/remaining timers,
+ * and Voice-Follow smooth interpolation.
+ */
+export function createPrompterEngine({
+  viewportEl,
+  trackEl,
+  contentEl,
+  guideEl,
+  maskTopEl,
+  maskBottomEl,
+  progressInputEl,
+  onTick,
+  onPlayStateChange,
+  onFinish,
+  onCountdown,
+}) {
+  let settings = { ...DEFAULT_SCRIPT_SETTINGS };
+  let decoratedHtml = '';
+  let plainText = '';
+  let scrollPos = 0;
+  let targetVoicePos = null;
+  let isPlaying = false;
+  let rafId = 0;
+  let lastFrame = 0;
+  let elapsedSec = 0;
+  let countdownTimer = 0;
+  let isCountingDown = false;
+  let isUserScrubbing = false;
+
+  function getMaxScroll() {
+    return Math.max(0, viewportEl.scrollHeight - viewportEl.clientHeight);
+  }
+
+  function applyVisualSettings() {
+    const vh = viewportEl.clientHeight || window.innerHeight || 700;
+    const isLens = Boolean(settings.lensLock);
+    const guidePct = isLens
+      ? Math.max(6, Math.min(28, settings.guidePosPct))
+      : Math.max(12, Math.min(72, settings.guidePosPct));
+    const padTopPct = `${guidePct}%`;
+
+    contentEl.style.fontSize = `${settings.fontSize}px`;
+    contentEl.style.lineHeight = String(settings.lineHeight);
+    contentEl.style.textAlign = settings.textAlign || (isLens ? 'center' : 'left');
+
+    if (isLens) {
+      const capPx = Math.max(240, Math.min(720, Number(settings.lensMaxWidthPx || 390)));
+      contentEl.style.maxWidth = `min(${settings.widthPct}%, ${capPx}px)`;
+    } else {
+      contentEl.style.maxWidth = `${settings.widthPct}%`;
+    }
+    contentEl.style.color = settings.textColor;
+
+    const sx = settings.mirrorH ? -1 : 1;
+    const sy = settings.mirrorV ? -1 : 1;
+    contentEl.style.transform = `scale(${sx}, ${sy})`;
+
+    // Align reading eye-line position
+    guideEl.style.top = padTopPct;
+    guideEl.style.display = settings.showGuide ? 'flex' : 'none';
+
+    const dim = settings.showGuide ? settings.dimOpacity : 0;
+    const halfBandPx = Math.max(
+      isLens ? 30 : 38,
+      Math.round(settings.fontSize * settings.lineHeight * (isLens ? 0.62 : 0.72))
+    );
+    const guidePx = Math.round(vh * (guidePct / 100));
+    const topMaskH = Math.max(0, guidePx - halfBandPx);
+
+    maskTopEl.style.display = settings.showGuide && dim > 0 && topMaskH > 0 ? 'block' : 'none';
+    maskBottomEl.style.display = settings.showGuide && dim > 0 ? 'block' : 'none';
+    maskTopEl.style.height = `${topMaskH}px`;
+    maskBottomEl.style.top = `${guidePx + halfBandPx}px`;
+
+    if (isLens) {
+      maskTopEl.style.background = `linear-gradient(to bottom, rgba(4, 7, 15, ${Math.min(0.9, dim + 0.14)}), rgba(4, 7, 15, ${dim * 0.45}))`;
+      maskBottomEl.style.background = `linear-gradient(to bottom, rgba(4, 7, 15, ${dim * 0.55}), rgba(4, 7, 15, ${Math.min(0.92, dim + 0.16)}) 45%, rgba(4, 7, 15, ${Math.min(0.96, dim + 0.24)}))`;
+    } else {
+      maskTopEl.style.background = `rgba(4, 7, 15, ${dim})`;
+      maskBottomEl.style.background = `rgba(4, 7, 15, ${dim})`;
+    }
+
+    // Center first line right inside the eye-line band
+    const firstLineOffset = Math.max(0, guidePx - Math.round(settings.fontSize * settings.lineHeight * 0.52));
+    trackEl.style.paddingTop = `${firstLineOffset}px`;
+    trackEl.style.paddingBottom = `${Math.round(vh * 0.82)}px`;
+  }
+
+  function loadScript(script) {
+    stop();
+    cancelCountdown();
+    settings = { ...DEFAULT_SCRIPT_SETTINGS, ...(script?.settings || {}) };
+    decoratedHtml = decorateForPrompter(script?.contentHtml || '');
+    plainText = stripHtml(script?.contentHtml || '');
+    contentEl.innerHTML = decoratedHtml || '<p style="opacity:0.5">Empty script</p>';
+    scrollPos = 0;
+    targetVoicePos = null;
+    elapsedSec = 0;
+    viewportEl.scrollTop = 0;
+    applyVisualSettings();
+    emitTick();
+  }
+
+  function updateSettings(partial = {}) {
+    settings = { ...settings, ...partial };
+    applyVisualSettings();
+    emitTick();
+  }
+
+  function getProgressRatio() {
+    const max = getMaxScroll();
+    return max > 0 ? Math.max(0, Math.min(1, scrollPos / max)) : 0;
+  }
+
+  function emitTick() {
+    const ratio = getProgressRatio();
+    if (progressInputEl && !isUserScrubbing) {
+      progressInputEl.value = String(Math.round(ratio * 1000));
+    }
+    const totalEst = estimateReadSeconds(plainText, settings.speed);
+    const remainingSec = Math.max(0, Math.round(totalEst * (1 - ratio)));
+    onTick?.({
+      ratio,
+      scrollPos,
+      elapsedSec,
+      remainingSec,
+      totalEst,
+      isPlaying,
+      settings,
+      html: decoratedHtml,
+    });
+  }
+
+  function frame(now) {
+    if (!lastFrame) lastFrame = now;
+    const dt = Math.min(0.1, (now - lastFrame) / 1000);
+    lastFrame = now;
+
+    const max = getMaxScroll();
+    if (isPlaying) {
+      scrollPos = Math.min(max, scrollPos + settings.speed * dt);
+      viewportEl.scrollTop = scrollPos;
+      elapsedSec += dt;
+      emitTick();
+
+      if (scrollPos >= max && max > 0) {
+        isPlaying = false;
+        onPlayStateChange?.(false);
+        onFinish?.();
+        return;
+      }
+      rafId = requestAnimationFrame(frame);
+    } else if (targetVoicePos !== null) {
+      // Smooth glide toward Voice-Follow target position
+      const diff = targetVoicePos - scrollPos;
+      if (Math.abs(diff) > 1) {
+        scrollPos += diff * Math.min(1, dt * 6.5);
+        viewportEl.scrollTop = scrollPos;
+        elapsedSec += dt;
+        emitTick();
+        rafId = requestAnimationFrame(frame);
+      } else {
+        targetVoicePos = null;
+        rafId = 0;
+      }
+    }
+  }
+
+  function startImmediate() {
+    cancelCountdown();
+    const max = getMaxScroll();
+    if (scrollPos >= max - 2 && max > 0) {
+      scrollPos = 0;
+      viewportEl.scrollTop = 0;
+      elapsedSec = 0;
+    }
+    targetVoicePos = null;
+    isPlaying = true;
+    lastFrame = 0;
+    onPlayStateChange?.(true);
+    cancelAnimationFrame(rafId);
+    rafId = requestAnimationFrame(frame);
+  }
+
+  function startWithCountdown(overrideSec = null) {
+    const secs = overrideSec !== null ? overrideSec : Number(settings.countdownSec || 0);
+    if (secs <= 0) {
+      startImmediate();
+      return;
+    }
+    cancelCountdown();
+    isCountingDown = true;
+    let remaining = secs;
+    onCountdown?.(remaining);
+    countdownTimer = setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        cancelCountdown();
+        startImmediate();
+      } else {
+        onCountdown?.(remaining);
+      }
+    }, 1000);
+  }
+
+  function cancelCountdown() {
+    if (countdownTimer) {
+      clearInterval(countdownTimer);
+      countdownTimer = 0;
+    }
+    if (isCountingDown) {
+      isCountingDown = false;
+      onCountdown?.(0);
+    }
+  }
+
+  function pause() {
+    cancelCountdown();
+    isPlaying = false;
+    cancelAnimationFrame(rafId);
+    rafId = 0;
+    onPlayStateChange?.(false);
+    emitTick();
+  }
+
+  function stop() {
+    pause();
+    targetVoicePos = null;
+  }
+
+  function togglePlay({ useCountdown = false } = {}) {
+    if (isCountingDown) {
+      cancelCountdown();
+      return false;
+    }
+    if (isPlaying) {
+      pause();
+      return false;
+    }
+    if (useCountdown && settings.countdownSec > 0 && getProgressRatio() < 0.02) {
+      startWithCountdown();
+    } else {
+      startImmediate();
+    }
+    return true;
+  }
+
+  function reset() {
+    pause();
+    targetVoicePos = null;
+    scrollPos = 0;
+    elapsedSec = 0;
+    viewportEl.scrollTop = 0;
+    emitTick();
+  }
+
+  function scrubToRatio(ratio) {
+    const max = getMaxScroll();
+    scrollPos = Math.max(0, Math.min(max, ratio * max));
+    targetVoicePos = null;
+    viewportEl.scrollTop = scrollPos;
+    emitTick();
+  }
+
+  function nudge(deltaPx) {
+    const max = getMaxScroll();
+    scrollPos = Math.max(0, Math.min(max, scrollPos + deltaPx));
+    targetVoicePos = null;
+    viewportEl.scrollTop = scrollPos;
+    emitTick();
+  }
+
+  function glideToVoiceRatio(ratio) {
+    if (isPlaying) return; // Manual scroll takes priority when actively playing
+    const max = getMaxScroll();
+    targetVoicePos = Math.max(0, Math.min(max, ratio * max));
+    if (!rafId) {
+      lastFrame = 0;
+      rafId = requestAnimationFrame(frame);
+    }
+  }
+
+  // Keep internal scrollPos synced when user scrolls manually with mouse wheel / touch
+  viewportEl.addEventListener('scroll', () => {
+    if (!isPlaying && targetVoicePos === null) {
+      scrollPos = viewportEl.scrollTop;
+      emitTick();
+    }
+  }, { passive: true });
+
+  if (progressInputEl) {
+    progressInputEl.addEventListener('pointerdown', () => { isUserScrubbing = true; });
+    progressInputEl.addEventListener('pointerup', () => { isUserScrubbing = false; });
+    progressInputEl.addEventListener('input', () => {
+      scrubToRatio(Number(progressInputEl.value) / 1000);
+    });
+  }
+
+  window.addEventListener('resize', () => {
+    applyVisualSettings();
+    emitTick();
+  });
+
+  return {
+    loadScript,
+    updateSettings,
+    startImmediate,
+    startWithCountdown,
+    cancelCountdown,
+    pause,
+    stop,
+    togglePlay,
+    reset,
+    scrubToRatio,
+    nudge,
+    glideToVoiceRatio,
+    getProgressRatio,
+    getIsPlaying: () => isPlaying,
+    getIsCountingDown: () => isCountingDown,
+    getSettings: () => ({ ...settings }),
+    getPlainText: () => plainText,
+    getDecoratedHtml: () => decoratedHtml,
+    refreshLayout: () => { applyVisualSettings(); emitTick(); },
+  };
+}
