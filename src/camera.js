@@ -87,6 +87,9 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
   let isRecording = false;
   let isActive = false;
   let usedCanvasStream = false;
+  let lastRecordW = 1280;
+  let lastRecordH = 720;
+  let activeStopPromise = null;
   const srtTimeline = createSrtTimeline();
 
   function emitState() {
@@ -278,6 +281,8 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
     const vTrack = stream.getVideoTracks()[0];
     const vSettings = vTrack?.getSettings?.() || {};
     const { w, h } = getAspectDimensions(aspect, vSettings.width || 1280, vSettings.height || 720);
+    lastRecordW = w;
+    lastRecordH = h;
 
     canvas = document.createElement('canvas');
     canvas.width = w;
@@ -382,25 +387,35 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
   }
 
   function stopRecording() {
+    if (activeStopPromise) return activeStopPromise;
     if (!isRecording || !recorder) return Promise.resolve(null);
-    return new Promise((resolve) => {
+
+    activeStopPromise = new Promise((resolve) => {
       const started = recordStartTime;
       const activeRecorder = recorder;
-      activeRecorder.onstop = () => {
+      const capturedChunks = chunks;
+      let finalized = false;
+
+      const finalize = () => {
+        if (finalized) return;
+        finalized = true;
+        clearTimeout(safetyTimer);
         if (drawRaf) {
           cancelAnimationFrame(drawRaf);
           drawRaf = 0;
         }
-        const mime = activeRecorder.mimeType || 'video/webm';
-        const blob = new Blob(chunks, { type: mime });
+        const mime = activeRecorder?.mimeType || 'video/webm';
+        const blob = new Blob(capturedChunks, { type: mime });
         const ext = mime.includes('mp4') ? 'mp4' : 'webm';
         const durationSec = Math.max(1, Math.round((Date.now() - started) / 1000));
         const srt = srtTimeline.finish(Date.now());
-        const outWidth = usedCanvasStream ? w : (previewVideoEl?.videoWidth || w);
-        const outHeight = usedCanvasStream ? h : (previewVideoEl?.videoHeight || h);
+        const outWidth = usedCanvasStream ? lastRecordW : (previewVideoEl?.videoWidth || lastRecordW);
+        const outHeight = usedCanvasStream ? lastRecordH : (previewVideoEl?.videoHeight || lastRecordH);
+
         chunks = [];
         recorder = null;
         isRecording = false;
+        activeStopPromise = null;
         if (canvasStream) {
           canvasStream.getTracks().forEach((t) => t.stop());
           canvasStream = null;
@@ -408,13 +423,23 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
         emitState();
         resolve({ blob, mime, ext, durationSec, aspect, width: outWidth, height: outHeight, srt });
       };
+
+      // Safety timeout so Android WebView can NEVER hang forever if onstop never fires
+      const safetyTimer = setTimeout(finalize, 2500);
+
+      activeRecorder.onstop = finalize;
       try {
-        activeRecorder.stop();
+        if (activeRecorder.state !== 'inactive') {
+          activeRecorder.stop();
+        } else {
+          finalize();
+        }
       } catch {
-        isRecording = false;
-        resolve(null);
+        finalize();
       }
     });
+
+    return activeStopPromise;
   }
 
   return {

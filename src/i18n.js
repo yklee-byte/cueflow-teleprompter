@@ -193,6 +193,12 @@ export const TRANSLATIONS = {
     fontLarger: 'Larger Text',
     audioOnlyNote: 'Camera is off — turn on Camera to record video.',
     viewTakesBtn: 'View Take',
+    takePreviewTitle: 'Recording Complete!',
+    takePreviewSubtitle: 'Review your take right away, download it, share with friends, or record again.',
+    takeRecordAgain: 'Record Again',
+    takeViewAll: 'All Takes',
+    takeEmptyWarning: 'No video data was captured. Please try recording again.',
+    takeSaveWarn: 'Could not save to browser library (storage full?), but you can still play and download it below!',
 
     // Takes
     takesTitle: 'Practice Takes',
@@ -441,6 +447,12 @@ export const TRANSLATIONS = {
     fontLarger: '放大字體',
     audioOnlyNote: '鏡頭尚未開啟 — 點擊「開啟鏡頭」即可錄影。',
     viewTakesBtn: '查看錄影',
+    takePreviewTitle: '錄影完成！',
+    takePreviewSubtitle: '可直接回放剛錄好的影片、下載、分享給朋友，或再重錄一次。',
+    takeRecordAgain: '重錄一次',
+    takeViewAll: '查看全部錄影',
+    takeEmptyWarning: '沒有偵測到錄影資料，請重新錄影一次試試看。',
+    takeSaveWarn: '本機儲存空間可能已滿，無法寫入清單，但你現在仍可直接播放與下載！',
 
     // Takes
     takesTitle: '練習錄影紀錄',

@@ -51,6 +51,9 @@ const state = {
   subtitleChunks: [],
   liveSpokenText: '',
   liveSpokenTimer: 0,
+  isStoppingRecord: false,
+  previewTake: null,
+  previewTakeUrl: null,
 };
 
 const LENS_PRESETS = {
@@ -361,8 +364,12 @@ async function switchView(nextView) {
     pip.close();
     releaseWakeLock();
     state.chromeForceShown = false;
-    if (camera.getState().isRecording) {
-      await handleStopRecording();
+    try {
+      if (camera.getState().isRecording) {
+        await handleStopRecording({ skipPreview: true });
+      }
+    } catch (err) {
+      console.error('Stop recording during navigation failed:', err);
     }
     camera.stop();
   }
@@ -779,38 +786,97 @@ async function handleToggleRecording() {
   }
 }
 
-async function handleStopRecording() {
+async function handleStopRecording({ skipPreview = false } = {}) {
+  if (state.isStoppingRecord) return;
+  state.isStoppingRecord = true;
   clearInterval(state.recTimerInterval);
   state.recTimerInterval = 0;
   prompter.pause();
 
-  const result = await camera.stopRecording();
-  if (!result || !result.blob || result.blob.size === 0) return;
+  try {
+    const result = await camera.stopRecording();
+    if (!result || !result.blob || result.blob.size === 0) {
+      showToast(i18n.t('takeEmptyWarning'), 'error');
+      return;
+    }
 
-  const active = getActiveScript();
-  const take = {
-    id: uid('take'),
-    scriptId: active?.id || '',
-    scriptTitle: active?.title || 'Untitled',
-    blob: result.blob,
-    mime: result.mime,
-    ext: result.ext,
-    size: result.blob.size,
-    durationSec: result.durationSec,
-    aspect: result.aspect,
-    width: result.width || 0,
-    height: result.height || 0,
-    srt: result.srt || '',
-    createdAt: Date.now(),
-  };
+    const active = getActiveScript();
+    const take = {
+      id: uid('take'),
+      scriptId: active?.id || '',
+      scriptTitle: active?.title || 'Untitled',
+      blob: result.blob,
+      mime: result.mime,
+      ext: result.ext,
+      size: result.blob.size,
+      durationSec: result.durationSec,
+      aspect: result.aspect,
+      width: result.width || 0,
+      height: result.height || 0,
+      srt: result.srt || '',
+      createdAt: Date.now(),
+    };
 
-  await saveTake(take);
-  state.takes.unshift(take);
-  updateTakesBadge();
-  showToast(i18n.t('takeSaved'), 'success', {
-    label: i18n.t('viewTakesBtn'),
-    onClick: () => switchView('takes'),
-  });
+    try {
+      await saveTake(take);
+      state.takes.unshift(take);
+      updateTakesBadge();
+    } catch (saveErr) {
+      console.error('Failed to persist take in IndexedDB:', saveErr);
+      showToast(i18n.t('takeSaveWarn'), 'error');
+    }
+
+    if (!skipPreview) {
+      openTakePreviewModal(take);
+    }
+  } catch (err) {
+    console.error('Stop recording failed:', err);
+    showToast(i18n.t('takeEmptyWarning'), 'error');
+  } finally {
+    state.isStoppingRecord = false;
+    syncStudioButtons();
+  }
+}
+
+function openTakePreviewModal(take) {
+  closeTakePreviewModal();
+  state.previewTake = take;
+  const url = URL.createObjectURL(take.blob);
+  state.previewTakeUrl = url;
+
+  const wrap = $('tp-video-wrap');
+  wrap.className = `take-video-wrap aspect-${(take.aspect || '16:9').replace(':', '-')}`;
+  const video = $('tp-video');
+  video.src = url;
+  video.load();
+
+  const resChip = take.width && take.height ? `<span class="meta-chip">${take.width}×${take.height}</span>` : '';
+  $('tp-meta').innerHTML = `
+    <span class="meta-chip">${formatDuration(take.durationSec)}</span>
+    <span class="meta-chip">${escapeHtml(take.aspect || '16:9')}</span>
+    ${resChip}
+    <span class="meta-chip">${formatBytes(take.size)}</span>
+    <span class="meta-chip">${escapeHtml((take.ext || 'webm').toUpperCase())}</span>
+    ${take.srt ? `<span class="meta-chip" style="color:var(--warning)">${escapeHtml(i18n.t('ccBadge'))}</span>` : ''}
+  `;
+  $('tp-btn-srt').classList.toggle('hidden', !take.srt);
+  $('take-preview-modal').classList.remove('hidden');
+}
+
+function closeTakePreviewModal() {
+  const modal = $('take-preview-modal');
+  if (modal) modal.classList.add('hidden');
+  const video = $('tp-video');
+  if (video) {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+  }
+  if (state.previewTakeUrl) {
+    URL.revokeObjectURL(state.previewTakeUrl);
+    state.previewTakeUrl = null;
+  }
+  state.previewTake = null;
 }
 
 // ========== VOICE FOLLOW ==========
@@ -1063,6 +1129,36 @@ function bindEvents() {
   $('btn-ok-shortcuts').addEventListener('click', closeShortcutsModal);
   $('shortcuts-modal').addEventListener('click', (e) => {
     if (e.target === $('shortcuts-modal')) closeShortcutsModal();
+  });
+
+  // Post-recording Preview Modal actions
+  $('btn-close-take-preview').addEventListener('click', closeTakePreviewModal);
+  $('take-preview-modal').addEventListener('click', (e) => {
+    if (e.target === $('take-preview-modal')) closeTakePreviewModal();
+  });
+  $('tp-btn-download').addEventListener('click', () => {
+    const t = state.previewTake;
+    if (!t) return;
+    const filename = `${slugifyFilename(t.scriptTitle)}_${new Date(t.createdAt).toISOString().slice(0, 10)}.${t.ext || 'webm'}`;
+    downloadBlob(t.blob, filename);
+  });
+  $('tp-btn-srt').addEventListener('click', () => {
+    const t = state.previewTake;
+    if (!t || !t.srt) return;
+    const filename = `${slugifyFilename(t.scriptTitle)}_${new Date(t.createdAt).toISOString().slice(0, 10)}.srt`;
+    downloadBlob(new Blob([t.srt], { type: 'text/plain;charset=utf-8' }), filename);
+  });
+  $('tp-btn-share').addEventListener('click', async () => {
+    if (state.previewTake) await shareTake(state.previewTake);
+  });
+  $('tp-btn-retake').addEventListener('click', () => {
+    closeTakePreviewModal();
+    prompter.reset();
+    voiceFollow.resetCursor(0);
+  });
+  $('tp-btn-all-takes').addEventListener('click', async () => {
+    closeTakePreviewModal();
+    await switchView('takes');
   });
 
   // Share to Phone / QR Modal
@@ -1432,6 +1528,10 @@ function bindEvents() {
     const isEditing = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable;
 
     if (e.key === 'Escape') {
+      if (!$('take-preview-modal').classList.contains('hidden')) {
+        closeTakePreviewModal();
+        return;
+      }
       if (!$('share-phone-modal').classList.contains('hidden')) {
         closeSharePhoneModal();
         return;

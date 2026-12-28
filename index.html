@@ -74,7 +74,7 @@
             <span class="privacy-pill">● <span data-i18n="demoWarningLocal">100% private · No ads · No watermark</span></span>
           </div>
           <div class="page-actions">
-            <button class="btn btn-sm btn-ghost" id="btn-force-update" title="Clear cache & load latest version">↻ v2.6.3</button>
+            <button class="btn btn-sm btn-ghost" id="btn-force-update" title="Clear cache & load latest version">↻ v2.7.0</button>
             <button class="btn" id="btn-import-file">📂 <span data-i18n="importFile">Import File</span></button>
             <button class="btn btn-primary" id="btn-new-script">＋ <span data-i18n="newScript">New Script</span></button>
           </div>
@@ -608,6 +608,34 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-primary" id="btn-ok-share-phone" data-i18n="close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Instant Post-Recording Preview Modal -->
+  <div class="modal-backdrop hidden" id="take-preview-modal" role="dialog" aria-modal="true" aria-labelledby="take-preview-title">
+    <div class="modal-card take-preview-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="take-preview-title" data-i18n="takePreviewTitle">Recording Complete!</h2>
+          <p data-i18n="takePreviewSubtitle">Review your take right away, download it, share with friends, or record again.</p>
+        </div>
+        <button class="btn btn-icon btn-ghost" id="btn-close-take-preview">✕</button>
+      </div>
+      <div class="modal-body take-preview-body">
+        <div class="take-video-wrap" id="tp-video-wrap">
+          <video id="tp-video" controls playsinline preload="metadata"></video>
+        </div>
+        <div class="take-meta" id="tp-meta"></div>
+        <div class="take-preview-actions">
+          <button class="btn btn-primary" id="tp-btn-download">↓ <span data-i18n="download">Download</span></button>
+          <button class="btn hidden" id="tp-btn-srt">↓ .srt</button>
+          <button class="btn" id="tp-btn-share">↗ <span data-i18n="share">Share</span></button>
+        </div>
+      </div>
+      <div class="modal-footer take-preview-footer">
+        <button class="btn" id="tp-btn-retake">↺ <span data-i18n="takeRecordAgain">Record Again</span></button>
+        <button class="btn btn-primary" id="tp-btn-all-takes">🎬 <span data-i18n="takeViewAll">All Takes</span></button>
       </div>
     </div>
   </div>

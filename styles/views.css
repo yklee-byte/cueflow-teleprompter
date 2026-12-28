@@ -1296,6 +1296,32 @@
   margin-top: 4px;
 }
 
+.take-preview-card {
+  max-width: 640px;
+}
+
+.take-preview-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.take-preview-body .take-video-wrap {
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+}
+
+.take-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.take-preview-footer {
+  justify-content: space-between;
+}
+
 /* ========== SHORTCUTS MODAL ========== */
 .shortcut-list {
   display: flex;
