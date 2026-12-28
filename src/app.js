@@ -174,7 +174,11 @@ let pipUsedFallback = false;
 const pip = createPipController({
   onPlayPause: () => prompter.togglePlay({ useCountdown: false }),
   onSpeedChange: (delta) => adjustSpeed(delta),
-  onReset: () => prompter.reset(),
+  onFontChange: (delta) => adjustFont(delta),
+  onReset: () => {
+    prompter.reset();
+    voiceFollow.resetCursor(0);
+  },
   onStateChange: () => syncStudioButtons(),
   onFallback: () => {
     pipUsedFallback = true;
@@ -186,6 +190,9 @@ const pip = createPipController({
     pause: i18n.t('pause'),
     reset: i18n.t('reset'),
     close: i18n.t('close'),
+    sizeS: i18n.t('pipSizeS'),
+    sizeM: i18n.t('pipSizeM'),
+    sizeL: i18n.t('pipSizeL'),
   }),
 });
 
@@ -989,6 +996,23 @@ function bindEvents() {
       document.execCommand('copy');
       showToast(i18n.t('shareLinkCopied'), 'success');
     }
+  });
+
+  // One-tap cache clear & update button (for phones/browsers holding old SW cache)
+  $('btn-force-update').addEventListener('click', async () => {
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.update()));
+      }
+    } catch {
+      // ignore
+    }
+    window.location.reload();
   });
 
   // Library actions

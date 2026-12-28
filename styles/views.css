@@ -1350,20 +1350,17 @@
   }
 }
 
-/* ========== IN-APP DRAGGABLE FLOATING TELEPROMPTER CARD ========== */
+/* ========== IN-APP DRAGGABLE & RESIZABLE FLOATING CARD (v2.5.0) ========== */
 .floating-card {
-  --fc-alpha: 0.78;
   position: fixed;
-  z-index: 90;
+  z-index: 95;
   display: flex;
   flex-direction: column;
-  background: rgba(7, 11, 20, var(--fc-alpha));
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(56, 189, 248, 0.55);
+  background-color: rgba(7, 11, 20, 0.78);
+  border: 1.5px solid rgba(56, 189, 248, 0.72);
   border-radius: 14px;
-  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.72);
   overflow: hidden;
-  touch-action: none;
   color: #f8fafc;
 }
 
@@ -1371,12 +1368,13 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 7px 10px;
-  background: rgba(15, 23, 42, 0.88);
-  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+  gap: 6px;
+  padding: 6px 8px 6px 10px;
+  background: rgba(15, 23, 42, 0.94);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.28);
   cursor: grab;
   user-select: none;
+  touch-action: none;
   flex-shrink: 0;
 }
 
@@ -1390,34 +1388,60 @@
   color: #7dd3fc;
   letter-spacing: 0.02em;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .fc-actions,
 .fc-group {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .fc-btn {
-  background: rgba(30, 41, 59, 0.92);
+  background: rgba(30, 41, 59, 0.96);
   color: #f8fafc;
-  border: 1px solid rgba(148, 163, 184, 0.3);
+  border: 1px solid rgba(148, 163, 184, 0.36);
   border-radius: 7px;
-  padding: 3px 8px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 7px;
   font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 80ms ease, background 120ms ease;
 }
 
 .fc-btn:hover {
-  background: rgba(51, 65, 85, 0.96);
+  background: rgba(51, 65, 85, 0.98);
+}
+
+.fc-btn:active {
+  transform: scale(0.93);
 }
 
 .fc-btn.primary {
   background: #38bdf8;
   border-color: #38bdf8;
   color: #04121f;
+  padding: 0 10px;
+}
+
+.fc-size-btn.active {
+  background: rgba(56, 189, 248, 0.28);
+  border-color: #38bdf8;
+  color: #bae6fd;
+}
+
+.fc-close-btn {
+  background: rgba(244, 63, 94, 0.22);
+  border-color: rgba(244, 63, 94, 0.55);
+  color: #fecdd3;
 }
 
 .fc-stage {
@@ -1447,7 +1471,7 @@
   line-height: 1.5;
   word-break: break-word;
   transform-origin: center top;
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.9);
 }
 
 .fc-content p { margin-bottom: 0.6em; }
@@ -1467,31 +1491,59 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 6px 28px 6px 10px;
-  background: rgba(15, 23, 42, 0.86);
-  border-top: 1px solid rgba(148, 163, 184, 0.2);
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 6px 8px;
+  background: rgba(15, 23, 42, 0.92);
+  border-top: 1px solid rgba(148, 163, 184, 0.24);
   flex-shrink: 0;
 }
 
 .fc-speed {
   font-size: 12px;
   font-weight: 700;
-  min-width: 26px;
+  min-width: 24px;
   text-align: center;
   font-variant-numeric: tabular-nums;
   color: #e2e8f0;
 }
 
-.fc-resize {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 18px;
-  height: 18px;
+/* Dedicated bottom resize bar so the ⤢ handle NEVER overlaps any button! */
+.fc-resize-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px 2px 10px;
+  background: rgba(9, 14, 26, 0.95);
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  flex-shrink: 0;
+}
+
+.fc-alpha-label {
+  font-size: 10.5px;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+}
+
+.fc-resize-handle {
+  width: 34px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+  font-size: 15px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: nwse-resize;
-  background: linear-gradient(135deg, transparent 52%, rgba(56, 189, 248, 0.78) 54%, transparent 60%, transparent 74%, rgba(56, 189, 248, 0.78) 76%);
   touch-action: none;
+  user-select: none;
+}
+
+.fc-resize-handle:active {
+  background: rgba(56, 189, 248, 0.42);
 }
 
 /* ========== RESPONSIVE ========== */
