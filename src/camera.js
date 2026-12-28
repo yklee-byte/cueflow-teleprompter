@@ -1,17 +1,27 @@
 /**
- * Local camera preview & watermark-free aspect-ratio recorder.
- * Uses MediaStream + offscreen Canvas crop/mirror compositor so exported
- * videos match the chosen 16:9 / 9:16 / 1:1 framing cleanly.
+ * Android/iOS-hardened local camera preview & watermark-free aspect-ratio recorder.
+ * - Uses a 3-tier getUserMedia fallback cascade for reliable Android Chrome & WebView startup
+ * - Waits for video loadedmetadata so preview never stalls on a black frame
+ * - Supports instant front <-> back camera switching (flipFacing)
+ * - Keeps video frames alive even when preview is hidden ("Hidden" mode)
+ * - Composites video onto an offscreen canvas with Fit (full face) or Cover (fill) framing
  */
 function pickRecorderMimeType() {
   const candidates = [
+    'video/webm;codecs=vp8,opus',
+    'video/webm;codecs=vp9,opus',
+    'video/webm',
     'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
     'video/mp4',
-    'video/webm;codecs=vp9,opus',
-    'video/webm;codecs=vp8,opus',
-    'video/webm',
   ];
-  for (const type of candidates) {
+  // Prefer mp4 on iOS Safari (where webm recording isn't always playable)
+  const ua = navigator.userAgent || '';
+  const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const ordered = isIOS
+    ? ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', ...candidates]
+    : candidates;
+
+  for (const type of ordered) {
     if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(type)) {
       return type;
     }
@@ -21,11 +31,41 @@ function pickRecorderMimeType() {
 
 function getAspectDimensions(aspect = '16:9', sourceW = 1280, sourceH = 720) {
   if (aspect === '9:16') return { w: 720, h: 1280 };
-  if (aspect === '1:1') return { w: 1080, h: 1080 };
-  // Default 16:9
-  return sourceW >= 1920 && sourceH >= 1080
-    ? { w: 1920, h: 1080 }
-    : { w: 1280, h: 720 };
+  if (aspect === '1:1') return { w: 720, h: 720 };
+  return sourceW >= 1280 && sourceH >= 720
+    ? { w: 1280, h: 720 }
+    : { w: 960, h: 540 };
+}
+
+function classifyCameraError(err) {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    return 'https-required';
+  }
+  const name = err?.name || '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') return 'permission-denied';
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return 'no-camera';
+  if (name === 'NotReadableError' || name === 'TrackStartError') return 'camera-busy';
+  if (name === 'SecurityError') return 'https-required';
+  return name || 'unknown';
+}
+
+function waitForVideoReady(videoEl, timeoutMs = 3000) {
+  return new Promise((resolve) => {
+    if (!videoEl) return resolve();
+    if (videoEl.readyState >= 2 && videoEl.videoWidth > 0) return resolve();
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      videoEl.removeEventListener('loadedmetadata', done);
+      videoEl.removeEventListener('canplay', done);
+      clearTimeout(timer);
+      resolve();
+    };
+    videoEl.addEventListener('loadedmetadata', done);
+    videoEl.addEventListener('canplay', done);
+    const timer = setTimeout(done, timeoutMs);
+  });
 }
 
 export function createCameraManager({ previewVideoEl, onStateChange }) {
@@ -38,61 +78,149 @@ export function createCameraManager({ previewVideoEl, onStateChange }) {
   let canvasStream = null;
   let selectedVideoId = '';
   let selectedAudioId = '';
+  let facingMode = 'user'; // 'user' (front selfie) | 'environment' (back camera)
   let mirrorPreview = true;
   let aspect = '16:9';
   let fitMode = 'contain'; // 'contain' (full face visible) | 'cover' (fill crop)
   let isRecording = false;
   let isActive = false;
 
+  function emitState() {
+    onStateChange?.({ isActive, isRecording, aspect, fitMode, mirrorPreview, facingMode });
+  }
+
   async function listDevices() {
     if (!navigator.mediaDevices?.enumerateDevices) {
       return { cameras: [], mics: [] };
     }
-    const devices = await navigator.mediaDevices.enumerateDevices();
-    return {
-      cameras: devices.filter((d) => d.kind === 'videoinput'),
-      mics: devices.filter((d) => d.kind === 'audioinput'),
-    };
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      return {
+        cameras: devices.filter((d) => d.kind === 'videoinput'),
+        mics: devices.filter((d) => d.kind === 'audioinput'),
+      };
+    } catch {
+      return { cameras: [], mics: [] };
+    }
+  }
+
+  async function acquireStream() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      const e = new Error('MediaDevices unavailable');
+      e.name = 'SecurityError';
+      throw e;
+    }
+
+    const attempts = [
+      // Attempt 1: Crisp, Android-friendly 720p with echo cancellation
+      {
+        video: {
+          ...(selectedVideoId ? { deviceId: { exact: selectedVideoId } } : { facingMode: { ideal: facingMode } }),
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: {
+          ...(selectedAudioId ? { deviceId: { exact: selectedAudioId } } : {}),
+          echoCancellation: true,
+          noiseSuppression: true,
+        },
+      },
+      // Attempt 2: Simple facingMode + default audio
+      {
+        video: { facingMode: { ideal: facingMode } },
+        audio: true,
+      },
+      // Attempt 3: Bare minimum video + audio
+      {
+        video: true,
+        audio: true,
+      },
+      // Attempt 4: Video-only (in case microphone permission was denied or busy)
+      {
+        video: { facingMode: { ideal: facingMode } },
+        audio: false,
+      },
+      {
+        video: true,
+        audio: false,
+      },
+    ];
+
+    let lastError = null;
+    for (const constraints of attempts) {
+      try {
+        return await navigator.mediaDevices.getUserMedia(constraints);
+      } catch (err) {
+        lastError = err;
+        // Stop immediately only if the user explicitly blocked permission
+        if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
+          throw err;
+        }
+      }
+    }
+    throw lastError || new Error('Could not start camera');
   }
 
   async function start(options = {}) {
     if (options.videoId !== undefined) selectedVideoId = options.videoId;
     if (options.audioId !== undefined) selectedAudioId = options.audioId;
+    if (options.facingMode !== undefined) facingMode = options.facingMode;
 
     stopStreamOnly();
 
-    const constraints = {
-      video: {
-        ...(selectedVideoId ? { deviceId: { exact: selectedVideoId } } : { facingMode: 'user' }),
-        width: { ideal: 1920 },
-        height: { ideal: 1080 },
-      },
-      audio: {
-        ...(selectedAudioId ? { deviceId: { exact: selectedAudioId } } : {}),
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-    };
-
     try {
-      stream = await navigator.mediaDevices.getUserMedia(constraints);
-    } catch {
-      // Fallback: video-only or default constraints if selected device disappeared
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user' },
-        audio: true,
-      });
+      stream = await acquireStream();
+    } catch (err) {
+      const code = classifyCameraError(err);
+      const wrapped = new Error(code);
+      wrapped.code = code;
+      wrapped.original = err;
+      throw wrapped;
     }
 
     if (previewVideoEl) {
-      previewVideoEl.srcObject = stream;
+      previewVideoEl.setAttribute('playsinline', '');
+      previewVideoEl.setAttribute('webkit-playsinline', '');
+      previewVideoEl.setAttribute('autoplay', '');
+      previewVideoEl.setAttribute('muted', '');
       previewVideoEl.muted = true;
-      await previewVideoEl.play().catch(() => {});
+      previewVideoEl.srcObject = stream;
+      try {
+        await previewVideoEl.play();
+      } catch {
+        // Retry play once metadata arrives
+      }
+      await waitForVideoReady(previewVideoEl, 3000);
+      try {
+        await previewVideoEl.play();
+      } catch {
+        // ignore if already playing
+      }
     }
+
+    // Track real active facingMode if reported by hardware
+    const vTrack = stream.getVideoTracks()[0];
+    const reportedFacing = vTrack?.getSettings?.()?.facingMode;
+    if (reportedFacing === 'user' || reportedFacing === 'environment') {
+      facingMode = reportedFacing;
+      mirrorPreview = facingMode === 'user';
+    }
+
     isActive = true;
-    onStateChange?.({ isActive, isRecording, aspect, mirrorPreview });
+    emitState();
     return listDevices();
+  }
+
+  async function flipFacing() {
+    const nextFacing = facingMode === 'user' ? 'environment' : 'user';
+    selectedVideoId = ''; // Clear explicit deviceId so facingMode takes effect
+    facingMode = nextFacing;
+    mirrorPreview = nextFacing === 'user';
+    if (isActive && !isRecording) {
+      return start({ facingMode: nextFacing });
+    }
+    emitState();
+    return null;
   }
 
   function stopStreamOnly() {
@@ -109,6 +237,7 @@ export function createCameraManager({ previewVideoEl, onStateChange }) {
       stream = null;
     }
     if (previewVideoEl) {
+      previewVideoEl.pause();
       previewVideoEl.srcObject = null;
     }
     isActive = false;
@@ -119,24 +248,24 @@ export function createCameraManager({ previewVideoEl, onStateChange }) {
       try { recorder?.stop(); } catch { /* ignore */ }
     }
     stopStreamOnly();
-    onStateChange?.({ isActive, isRecording: false, aspect, mirrorPreview });
+    emitState();
   }
 
   function setMirror(val) {
     mirrorPreview = Boolean(val);
-    onStateChange?.({ isActive, isRecording, aspect, mirrorPreview });
+    emitState();
   }
 
   function setAspect(nextAspect) {
     aspect = nextAspect;
-    onStateChange?.({ isActive, isRecording, aspect, mirrorPreview, fitMode });
+    emitState();
   }
 
   function setFitMode(nextFit) {
     const normalized = nextFit === 'cover' ? 'cover' : 'contain';
     if (normalized === fitMode) return;
     fitMode = normalized;
-    onStateChange?.({ isActive, isRecording, aspect, mirrorPreview, fitMode });
+    emitState();
   }
 
   function startRecording() {
@@ -195,19 +324,31 @@ export function createCameraManager({ previewVideoEl, onStateChange }) {
       if (isRecording) drawRaf = requestAnimationFrame(drawFrame);
     };
 
-    const capturedVideo = canvas.captureStream(30);
-    canvasStream = new MediaStream();
-    capturedVideo.getVideoTracks().forEach((t) => canvasStream.addTrack(t));
-    stream.getAudioTracks().forEach((t) => canvasStream.addTrack(t));
+    let targetStream = stream;
+    try {
+      const capturedVideo = canvas.captureStream(30);
+      canvasStream = new MediaStream();
+      capturedVideo.getVideoTracks().forEach((t) => canvasStream.addTrack(t));
+      stream.getAudioTracks().forEach((t) => canvasStream.addTrack(t));
+      targetStream = canvasStream;
+    } catch {
+      targetStream = stream;
+    }
 
     const mimeType = pickRecorderMimeType();
     chunks = [];
     try {
       recorder = mimeType
-        ? new MediaRecorder(canvasStream, { mimeType, videoBitsPerSecond: 4_500_000 })
-        : new MediaRecorder(canvasStream);
+        ? new MediaRecorder(targetStream, { mimeType, videoBitsPerSecond: 2_500_000 })
+        : new MediaRecorder(targetStream);
     } catch {
-      recorder = new MediaRecorder(stream);
+      // Fallback to raw stream without forced bitrate/mime if chipset rejects canvas recorder
+      try {
+        recorder = new MediaRecorder(stream);
+        targetStream = stream;
+      } catch {
+        return false;
+      }
     }
 
     recorder.ondataavailable = (e) => {
@@ -218,7 +359,7 @@ export function createCameraManager({ previewVideoEl, onStateChange }) {
     recordStartTime = Date.now();
     drawFrame();
     recorder.start(500);
-    onStateChange?.({ isActive, isRecording, aspect, mirrorPreview });
+    emitState();
     return true;
   }
 
@@ -243,7 +384,7 @@ export function createCameraManager({ previewVideoEl, onStateChange }) {
           canvasStream.getTracks().forEach((t) => t.stop());
           canvasStream = null;
         }
-        onStateChange?.({ isActive, isRecording, aspect, mirrorPreview });
+        emitState();
         resolve({ blob, mime, ext, durationSec, aspect });
       };
       try {
@@ -258,6 +399,7 @@ export function createCameraManager({ previewVideoEl, onStateChange }) {
   return {
     listDevices,
     start,
+    flipFacing,
     stop,
     setMirror,
     setAspect,
@@ -270,6 +412,7 @@ export function createCameraManager({ previewVideoEl, onStateChange }) {
       aspect,
       fitMode,
       mirrorPreview,
+      facingMode,
       selectedVideoId,
       selectedAudioId,
       elapsedSec: isRecording ? Math.floor((Date.now() - recordStartTime) / 1000) : 0,

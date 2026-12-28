@@ -68,6 +68,8 @@ jobs:
           inject = "\n    ".join([p for p in perms if p not in xml])
           if inject:
               xml = xml.replace("<application", inject + "\n\n    <application", 1)
+          if 'android:hardwareAccelerated="true"' not in xml:
+              xml = xml.replace("<application", '<application\n        android:hardwareAccelerated="true"', 1)
           with open(manifest_path, "w", encoding="utf-8") as f:
               f.write(xml)
 
@@ -105,6 +107,16 @@ jobs:
                   }
                   if (ask) {
                       ActivityCompat.requestPermissions(this, needed, REQ_MEDIA);
+                  }
+              }
+
+              @Override
+              public void onStart() {
+                  super.onStart();
+                  if (getBridge() != null && getBridge().getWebView() != null) {
+                      getBridge().getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
+                      getBridge().getWebView().getSettings().setDomStorageEnabled(true);
+                      getBridge().getWebView().getSettings().setJavaScriptEnabled(true);
                   }
               }
           }

@@ -214,24 +214,25 @@
     <section class="view studio-view" id="view-studio">
       <!-- Studio Top Bar -->
       <div class="studio-topbar">
-        <div class="group">
-          <button class="studio-btn" id="st-btn-exit">← <span data-i18n="studioExit">Exit</span></button>
-          <span class="studio-script-name" id="st-script-title">—</span>
-        </div>
-
-        <div class="group">
-          <button class="studio-btn" id="st-btn-layout-overlay" data-layout="overlay" data-i18n="layoutOverlay">Overlay</button>
-          <button class="studio-btn" id="st-btn-layout-split" data-layout="split" data-i18n="layoutSplit">Side-by-Side</button>
-          <button class="studio-btn" id="st-btn-layout-text" data-layout="text" data-i18n="layoutTextOnly">Script Only</button>
-        </div>
-
-        <div class="group">
+        <div class="group studio-top-left">
+          <button class="studio-btn" id="st-btn-exit">← <span data-i18n="studioExit" class="hide-mobile">Exit</span></button>
+          <span class="studio-script-name hide-mobile" id="st-script-title">—</span>
           <button class="studio-btn" id="st-btn-cam">📷 <span data-i18n="cameraOn">Camera On</span></button>
-          <button class="studio-btn" id="st-btn-lens-lock" data-i18n-title="lensLockHint">🎯 <span data-i18n="lensLock">Lens Lock</span></button>
-          <button class="studio-btn" id="st-btn-voice">🎙 <span data-i18n="voiceFollow">Voice Follow</span></button>
+          <button class="studio-btn hidden" id="st-btn-flip" data-i18n-title="cameraFlip" title="Flip Camera">🔄 <span data-i18n="cameraFlip" class="hide-mobile">Flip</span></button>
+        </div>
+
+        <div class="segmented-modes" role="group" aria-label="Camera layout mode">
+          <button class="seg-btn active" id="st-btn-layout-overlay" data-layout="overlay" data-i18n="layoutOverlay">Background</button>
+          <button class="seg-btn" id="st-btn-layout-split" data-layout="split" data-i18n="layoutSplit">Top</button>
+          <button class="seg-btn" id="st-btn-layout-text" data-layout="text" data-i18n="layoutTextOnly">Hidden</button>
+        </div>
+
+        <div class="group studio-top-right">
+          <button class="studio-btn" id="st-btn-lens-lock" data-i18n-title="lensLockHint">🎯 <span data-i18n="lensLock" class="hide-mobile">Lens Lock</span></button>
+          <button class="studio-btn" id="st-btn-voice">🎙 <span data-i18n="voiceFollow" class="hide-mobile">Voice Follow</span></button>
           <button class="studio-btn" id="st-btn-mirror-h" title="Mirror Horizontally">↔ <span data-i18n="mirrorH" class="hide-mobile">Mirror H</span></button>
           <button class="studio-btn" id="st-btn-guide">― <span data-i18n="guideToggle" class="hide-mobile">Eye-Line</span></button>
-          <button class="studio-btn" id="st-btn-pip" data-i18n-title="pipHint">⧉ <span data-i18n="pipOpen" class="hide-mobile">Pop-Out PiP</span></button>
+          <button class="studio-btn hide-mobile" id="st-btn-pip" data-i18n-title="pipHint">⧉ <span data-i18n="pipOpen">Pop-Out PiP</span></button>
           <button class="studio-btn" id="st-btn-settings">⚙ <span data-i18n="settingsToggle" class="hide-mobile">Settings</span></button>
         </div>
       </div>
@@ -259,6 +260,7 @@
 
           <div class="stage-status">
             <span class="status-pill rec hidden" id="st-pill-rec">● <span data-i18n="recordingBadge">REC</span> <span id="st-rec-timer">00:00</span></span>
+            <span class="status-pill cam-hidden-pill hidden" id="st-pill-cam-hidden">📷 <span data-i18n="cameraHiddenBadge">Camera active (hidden)</span></span>
             <span class="status-pill voice hidden" id="st-pill-voice">🎙 <span id="st-voice-label">Listening…</span></span>
           </div>
 

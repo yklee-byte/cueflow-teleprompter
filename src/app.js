@@ -530,14 +530,17 @@ function syncStudioButtons() {
   const camBtn = $('st-btn-cam');
   camBtn.classList.toggle('active', camState.isActive);
   camBtn.innerHTML = camState.isActive
-    ? `📷 <span>${escapeHtml(i18n.t('cameraOff'))}</span>`
-    : `📷 <span>${escapeHtml(i18n.t('cameraOn'))}</span>`;
+    ? `📷 <span class="cam-label">${escapeHtml(i18n.t('cameraOff'))}</span>`
+    : `📷 <span class="cam-label">${escapeHtml(i18n.t('cameraOn'))}</span>`;
+
+  $('st-btn-flip').classList.toggle('hidden', !camState.isActive);
+  $('st-pill-cam-hidden').classList.toggle('hidden', !(camState.isActive && state.studioLayout === 'text'));
 
   const voiceBtn = $('st-btn-voice');
   voiceBtn.classList.toggle('voice-live', voiceFollow.isRunning());
   voiceBtn.innerHTML = voiceFollow.isRunning()
-    ? `🎙 <span>${escapeHtml(i18n.t('voiceListening'))}</span>`
-    : `🎙 <span>${escapeHtml(i18n.t('voiceFollow'))}</span>`;
+    ? `🎙 <span class="hide-mobile">${escapeHtml(i18n.t('voiceListening'))}</span>`
+    : `🎙 <span class="hide-mobile">${escapeHtml(i18n.t('voiceFollow'))}</span>`;
 
   const recBtn = $('st-btn-record');
   recBtn.classList.toggle('recording', camState.isRecording);
@@ -607,6 +610,15 @@ async function populateCameraDevices(devices) {
     : `<option value="">${escapeHtml(i18n.t('noMicDevices'))}</option>`;
 }
 
+function formatCameraErrorMessage(err) {
+  const code = err?.code || '';
+  if (code === 'permission-denied') return i18n.t('camErrPermission');
+  if (code === 'no-camera') return i18n.t('camErrNoCamera');
+  if (code === 'camera-busy') return i18n.t('camErrBusy');
+  if (code === 'https-required') return i18n.t('camErrHttps');
+  return i18n.t('cameraError');
+}
+
 async function toggleCamera() {
   if (camera.getState().isActive) {
     if (camera.getState().isRecording) {
@@ -618,10 +630,22 @@ async function toggleCamera() {
   try {
     const devices = await camera.start();
     await populateCameraDevices(devices);
-    if (state.studioLayout === 'text') setStudioLayout('overlay');
+    if (state.studioLayout === 'text') {
+      // Keep user's explicit Hidden choice if they want, or clarify with badge
+      syncStudioButtons();
+    }
   } catch (err) {
     console.error('Camera start failed:', err);
-    showToast(i18n.t('cameraError'), 'error');
+    showToast(formatCameraErrorMessage(err), 'error');
+  }
+}
+
+async function handleFlipCamera() {
+  try {
+    const devices = await camera.flipFacing();
+    if (devices) await populateCameraDevices(devices);
+  } catch (err) {
+    showToast(formatCameraErrorMessage(err), 'error');
   }
 }
 
@@ -636,8 +660,8 @@ async function handleToggleRecording() {
       const devices = await camera.start();
       await populateCameraDevices(devices);
       if (state.studioLayout === 'text') setStudioLayout('overlay');
-    } catch {
-      showToast(i18n.t('cameraError'), 'error');
+    } catch (err) {
+      showToast(formatCameraErrorMessage(err), 'error');
       return;
     }
   }
@@ -1112,6 +1136,7 @@ function bindEvents() {
     btn.addEventListener('click', () => setStudioLayout(btn.dataset.layout));
   });
   $('st-btn-cam').addEventListener('click', toggleCamera);
+  $('st-btn-flip').addEventListener('click', handleFlipCamera);
   $('st-btn-lens-lock').addEventListener('click', toggleLensLock);
   $('st-btn-reveal-bar').addEventListener('click', () => {
     state.chromeForceShown = true;
