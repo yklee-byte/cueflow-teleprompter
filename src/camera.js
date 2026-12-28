@@ -1,4 +1,5 @@
 import { drawSubtitleOnCanvas, createSrtTimeline } from './subtitles.js';
+import { fixWebmDuration } from './webmFix.js';
 
 /**
  * Android/iOS-hardened local camera preview & watermark-free aspect-ratio recorder.
@@ -420,7 +421,7 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
       const capturedChunks = chunks;
       let finalized = false;
 
-      const finalize = () => {
+      const finalize = async () => {
         if (finalized) return;
         finalized = true;
         clearTimeout(safetyTimer);
@@ -429,9 +430,10 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
           drawRaf = 0;
         }
         const mime = activeRecorder?.mimeType || 'video/webm';
-        const blob = new Blob(capturedChunks, { type: mime });
+        const rawBlob = new Blob(capturedChunks, { type: mime });
         const ext = mime.includes('mp4') ? 'mp4' : 'webm';
-        const durationSec = Math.max(1, Math.round((Date.now() - started) / 1000));
+        const elapsedMs = Math.max(500, Date.now() - started);
+        const durationSec = Math.max(1, Math.round(elapsedMs / 1000));
         const srt = srtTimeline.finish(Date.now());
         const outWidth = usedCanvasStream ? lastRecordW : (previewVideoEl?.videoWidth || lastRecordW);
         const outHeight = usedCanvasStream ? lastRecordH : (previewVideoEl?.videoHeight || lastRecordH);
@@ -444,6 +446,10 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
           canvasStream.getTracks().forEach((t) => t.stop());
           canvasStream = null;
         }
+
+        // Patch WebM EBML Duration header so seekbars never drift or show Infinity!
+        const blob = ext === 'webm' ? await fixWebmDuration(rawBlob, elapsedMs) : rawBlob;
+
         emitState();
         resolve({
           blob,

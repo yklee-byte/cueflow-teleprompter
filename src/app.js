@@ -872,6 +872,8 @@ function openTakePreviewModal(take) {
     ${take.srt ? `<span class="meta-chip" style="color:var(--warning)">${escapeHtml(i18n.t('ccBadge'))}</span>` : ''}
   `;
   $('tp-btn-srt').classList.toggle('hidden', !take.srt);
+  $('tp-btn-share').classList.toggle('hidden', !canShareVideoFiles());
+  attachSeekbarFix(video);
   $('take-preview-modal').classList.remove('hidden');
 }
 
@@ -977,6 +979,7 @@ async function renderTakes() {
   empty.classList.add('hidden');
   clearBtn.classList.remove('hidden');
 
+  const allowShare = canShareVideoFiles();
   grid.innerHTML = state.takes.map((t) => {
     const url = URL.createObjectURL(t.blob);
     state.objectUrls.push(url);
@@ -1001,19 +1004,123 @@ async function renderTakes() {
           <div class="take-actions">
             <button class="btn btn-sm btn-primary" data-take-action="download">↓ ${escapeHtml(i18n.t('download'))}</button>
             ${t.srt ? `<button class="btn btn-sm" data-take-action="download-srt">↓ .srt</button>` : ''}
-            <button class="btn btn-sm" data-take-action="share">↗ ${escapeHtml(i18n.t('share'))}</button>
+            ${allowShare ? `<button class="btn btn-sm" data-take-action="share">↗ ${escapeHtml(i18n.t('share'))}</button>` : ''}
             <button class="btn btn-sm btn-ghost" data-take-action="delete" style="color:var(--danger);margin-left:auto" title="${escapeHtml(i18n.t('delete'))}">🗑</button>
           </div>
         </div>
       </article>
     `;
   }).join('');
+
+  grid.querySelectorAll('video').forEach((vid) => attachSeekbarFix(vid));
+}
+
+/**
+ * Ensures older WebM recordings (missing EBML Duration header) stop cleanly
+ * at the real end without the progress bar drifting/looping afterward.
+ */
+function attachSeekbarFix(videoEl) {
+  if (!videoEl || videoEl.dataset.seekFixBound) return;
+  videoEl.dataset.seekFixBound = '1';
+
+  let fixingDuration = false;
+  videoEl.addEventListener('loadedmetadata', () => {
+    if (videoEl.duration === Infinity || Number.isNaN(videoEl.duration)) {
+      fixingDuration = true;
+      const onSeek = () => {
+        videoEl.removeEventListener('timeupdate', onSeek);
+        videoEl.currentTime = 0;
+        videoEl.pause();
+        fixingDuration = false;
+      };
+      videoEl.addEventListener('timeupdate', onSeek);
+      try {
+        videoEl.currentTime = 1e101;
+      } catch {
+        fixingDuration = false;
+      }
+    }
+  });
+
+  videoEl.addEventListener('ended', () => {
+    if (fixingDuration) return;
+    videoEl.pause();
+    if (Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
+      try {
+        videoEl.currentTime = videoEl.duration;
+      } catch {
+        // ignore
+      }
+    }
+  });
+}
+
+function getCapacitorPlugins() {
+  const cap = window.Capacitor;
+  if (!cap?.isNativePlatform?.()) return null;
+  const plugins = cap.Plugins || {};
+  if (plugins.Share && plugins.Filesystem) {
+    return { Share: plugins.Share, Filesystem: plugins.Filesystem };
+  }
+  return null;
+}
+
+function canShareVideoFiles() {
+  if (getCapacitorPlugins()) return true;
+  if (typeof navigator.canShare !== 'function' || typeof navigator.share !== 'function') {
+    return false;
+  }
+  try {
+    const testFile = new File(['x'], 'cueflow.webm', { type: 'video/webm' });
+    return Boolean(navigator.canShare({ files: [testFile] }));
+  } catch {
+    return false;
+  }
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const str = String(reader.result || '');
+      const idx = str.indexOf(',');
+      resolve(idx !== -1 ? str.slice(idx + 1) : str);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
 }
 
 async function shareTake(take) {
   const filename = `${slugifyFilename(take.scriptTitle)}_${new Date(take.createdAt).toISOString().slice(0, 10)}.${take.ext || 'webm'}`;
-  const file = new File([take.blob], filename, { type: take.mime || take.blob.type });
 
+  // Native Android APK share sheet (LINE, WhatsApp, Gmail, Google Drive, etc.)
+  const capPlugins = getCapacitorPlugins();
+  if (capPlugins) {
+    try {
+      const base64 = await blobToBase64(take.blob);
+      const written = await capPlugins.Filesystem.writeFile({
+        path: filename,
+        data: base64,
+        directory: 'CACHE',
+      });
+      await capPlugins.Share.share({
+        title: take.scriptTitle,
+        files: [written.uri],
+      });
+      return;
+    } catch (err) {
+      const msg = String(err?.message || err || '').toLowerCase();
+      if (msg.includes('cancel')) return;
+      console.error('Native share failed:', err);
+      downloadBlob(take.blob, filename);
+      showToast(i18n.t('shareNotSupported'), 'info');
+      return;
+    }
+  }
+
+  // Mobile browser Web Share API (Chrome Android / Safari iOS)
+  const file = new File([take.blob], filename, { type: take.mime || take.blob.type });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({
@@ -1025,6 +1132,7 @@ async function shareTake(take) {
       if (err?.name === 'AbortError') return;
     }
   }
+
   downloadBlob(take.blob, filename);
   showToast(i18n.t('shareNotSupported'), 'info');
 }

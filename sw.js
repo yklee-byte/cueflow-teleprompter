@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cueflow-v2.8.0';
+const CACHE_NAME = 'cueflow-v2.9.0';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -16,6 +16,7 @@ const CORE_ASSETS = [
   './src/fileParser.js',
   './src/voiceFollow.js',
   './src/subtitles.js',
+  './src/webmFix.js',
   './src/camera.js',
   './src/pip.js',
   './src/editor.js',
