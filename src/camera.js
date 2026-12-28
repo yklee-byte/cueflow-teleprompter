@@ -40,6 +40,7 @@ export function createCameraManager({ previewVideoEl, onStateChange }) {
   let selectedAudioId = '';
   let mirrorPreview = true;
   let aspect = '16:9';
+  let fitMode = 'contain'; // 'contain' (full face visible) | 'cover' (fill crop)
   let isRecording = false;
   let isActive = false;
 
@@ -128,7 +129,14 @@ export function createCameraManager({ previewVideoEl, onStateChange }) {
 
   function setAspect(nextAspect) {
     aspect = nextAspect;
-    onStateChange?.({ isActive, isRecording, aspect, mirrorPreview });
+    onStateChange?.({ isActive, isRecording, aspect, mirrorPreview, fitMode });
+  }
+
+  function setFitMode(nextFit) {
+    const normalized = nextFit === 'cover' ? 'cover' : 'contain';
+    if (normalized === fitMode) return;
+    fitMode = normalized;
+    onStateChange?.({ isActive, isRecording, aspect, mirrorPreview, fitMode });
   }
 
   function startRecording() {
@@ -153,13 +161,27 @@ export function createCameraManager({ previewVideoEl, onStateChange }) {
       const targetRatio = w / h;
       const srcRatio = vw / vh;
 
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, w, h);
+
+      let dx = 0, dy = 0, dw = w, dh = h;
       let sx = 0, sy = 0, sw = vw, sh = vh;
-      if (srcRatio > targetRatio) {
-        sw = vh * targetRatio;
-        sx = (vw - sw) / 2;
+      if (fitMode === 'contain') {
+        if (srcRatio > targetRatio) {
+          dh = w / srcRatio;
+          dy = (h - dh) / 2;
+        } else {
+          dw = h * srcRatio;
+          dx = (w - dw) / 2;
+        }
       } else {
-        sh = vw / targetRatio;
-        sy = (vh - sh) / 2;
+        if (srcRatio > targetRatio) {
+          sw = vh * targetRatio;
+          sx = (vw - sw) / 2;
+        } else {
+          sh = vw / targetRatio;
+          sy = (vh - sh) / 2;
+        }
       }
 
       ctx.save();
@@ -167,7 +189,7 @@ export function createCameraManager({ previewVideoEl, onStateChange }) {
         ctx.translate(w, 0);
         ctx.scale(-1, 1);
       }
-      ctx.drawImage(previewVideoEl, sx, sy, sw, sh, 0, 0, w, h);
+      ctx.drawImage(previewVideoEl, sx, sy, sw, sh, dx, dy, dw, dh);
       ctx.restore();
 
       if (isRecording) drawRaf = requestAnimationFrame(drawFrame);
@@ -239,12 +261,14 @@ export function createCameraManager({ previewVideoEl, onStateChange }) {
     stop,
     setMirror,
     setAspect,
+    setFitMode,
     startRecording,
     stopRecording,
     getState: () => ({
       isActive,
       isRecording,
       aspect,
+      fitMode,
       mirrorPreview,
       selectedVideoId,
       selectedAudioId,

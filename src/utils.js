@@ -4,8 +4,10 @@ export const DEFAULT_SCRIPT_SETTINGS = {
   lineHeight: 1.55,   // unitless (1.2–2.2)
   widthPct: 78,       // % container width (45–100)
   guidePosPct: 38,    // % from top for eye-line guide (15–70)
-  dimOpacity: 0.58,   // dimming outside reading line (0–0.85)
-  overlayOpacity: 0.52, // camera overlay scrim opacity (0.15–0.92)
+  dimOpacity: 0.52,   // dimming outside reading line (0–0.85)
+  overlayOpacity: 0.18, // camera overlay scrim opacity (0.00–0.80)
+  splitRatioPct: 54,    // camera share in Side-by-Side mode (35–70%)
+  cameraFit: 'contain', // 'contain' (full face visible) | 'cover' (fill frame)
   countdownSec: 3,    // 0 | 3 | 5 | 10
   mirrorH: false,
   mirrorV: false,

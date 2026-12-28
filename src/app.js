@@ -50,9 +50,9 @@ const state = {
 };
 
 const LENS_PRESETS = {
-  laptop: { guidePosPct: 13, lensMaxWidthPx: 390, fontSize: 34, lineHeight: 1.48, textAlign: 'center', dimOpacity: 0.68 },
-  phone:  { guidePosPct: 15, lensMaxWidthPx: 340, fontSize: 30, lineHeight: 1.45, textAlign: 'center', dimOpacity: 0.66 },
-  tablet: { guidePosPct: 16, lensMaxWidthPx: 430, fontSize: 36, lineHeight: 1.5,  textAlign: 'center', dimOpacity: 0.65 },
+  laptop: { guidePosPct: 13, lensMaxWidthPx: 390, fontSize: 34, lineHeight: 1.48, textAlign: 'center', dimOpacity: 0.56 },
+  phone:  { guidePosPct: 15, lensMaxWidthPx: 340, fontSize: 30, lineHeight: 1.45, textAlign: 'center', dimOpacity: 0.54 },
+  tablet: { guidePosPct: 16, lensMaxWidthPx: 430, fontSize: 36, lineHeight: 1.5,  textAlign: 'center', dimOpacity: 0.54 },
 };
 
 async function acquireWakeLock() {
@@ -207,9 +207,12 @@ const camera = createCameraManager({
   onStateChange: (camState) => {
     const pane = $('camera-pane');
     pane.classList.toggle('hidden-cam', !camState.isActive);
-    $('camera-video').classList.toggle('mirrored', camState.mirrorPreview);
+    const vid = $('camera-video');
+    vid.classList.toggle('mirrored', camState.mirrorPreview);
+    vid.classList.toggle('fit-cover', camState.fitMode === 'cover');
     const frame = $('camera-frame');
     frame.className = `camera-frame aspect-${camState.aspect.replace(':', '-')}`;
+    prompter.setCameraOverlayActive(Boolean(camState.isActive && state.studioLayout === 'overlay'));
     syncStudioButtons();
   },
 });
@@ -481,6 +484,17 @@ function syncStudioSettingsUI(settings) {
   $('st-overlay').value = String(Math.round(s.overlayOpacity * 100));
   $('st-val-overlay').textContent = `${Math.round(s.overlayOpacity * 100)}%`;
   $('camera-scrim').style.background = `rgba(4, 7, 15, ${s.overlayOpacity})`;
+
+  const splitRatio = Math.max(35, Math.min(70, Number(s.splitRatioPct || 54)));
+  $('st-split-ratio').value = String(splitRatio);
+  $('st-val-split').textContent = `${splitRatio}%`;
+  $('studio-stage').style.setProperty('--split-ratio', `${splitRatio}%`);
+
+  const fit = s.cameraFit === 'cover' ? 'cover' : 'contain';
+  camera.setFitMode(fit);
+  document.querySelectorAll('[data-cam-fit]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.camFit === fit);
+  });
   $('st-countdown').value = String(s.countdownSec);
   $('st-speech-lang').value = s.speechLang || 'zh-TW';
 
@@ -573,6 +587,7 @@ function setStudioLayout(layout) {
   const stage = $('studio-stage');
   stage.classList.remove('layout-overlay', 'layout-split', 'layout-text');
   stage.classList.add(`layout-${layout}`);
+  prompter.setCameraOverlayActive(Boolean(camera.getState().isActive && layout === 'overlay'));
   syncStudioButtons();
   setTimeout(() => prompter.refreshLayout(), 50);
 }
@@ -1092,6 +1107,7 @@ function bindEvents() {
 
   // Studio controls
   $('st-btn-exit').addEventListener('click', () => switchView('library'));
+  $('st-dock-back').addEventListener('click', () => switchView('library'));
   document.querySelectorAll('[data-layout]').forEach((btn) => {
     btn.addEventListener('click', () => setStudioLayout(btn.dataset.layout));
   });
@@ -1117,6 +1133,7 @@ function bindEvents() {
 
   const drawer = $('studio-drawer');
   $('st-btn-settings').addEventListener('click', () => drawer.classList.toggle('closed'));
+  $('st-dock-settings').addEventListener('click', () => drawer.classList.toggle('closed'));
   $('st-drawer-close').addEventListener('click', () => drawer.classList.add('closed'));
 
   // Studio tap-to-play/pause (ignore accidental text drag)
@@ -1160,6 +1177,10 @@ function bindEvents() {
   $('st-guide').addEventListener('input', (e) => persistScriptSetting({ guidePosPct: Number(e.target.value) }));
   $('st-dim').addEventListener('input', (e) => persistScriptSetting({ dimOpacity: Number(e.target.value) / 100 }));
   $('st-overlay').addEventListener('input', (e) => persistScriptSetting({ overlayOpacity: Number(e.target.value) / 100 }));
+  $('st-split-ratio').addEventListener('input', (e) => persistScriptSetting({ splitRatioPct: Number(e.target.value) }));
+  document.querySelectorAll('[data-cam-fit]').forEach((btn) => {
+    btn.addEventListener('click', () => persistScriptSetting({ cameraFit: btn.dataset.camFit }));
+  });
   $('st-countdown').addEventListener('change', (e) => persistScriptSetting({ countdownSec: Number(e.target.value) }));
   $('st-speech-lang').addEventListener('change', (e) => {
     const lang = e.target.value;
@@ -1303,6 +1324,24 @@ async function init() {
 
   state.scripts = await getAllScripts();
   state.takes = await getAllTakes();
+
+  // One-time gentle upgrade so existing scripts created before v2.2.0
+  // benefit from the brighter camera overlay default (18% instead of 52%)
+  const migratedOverlay = await getPref('migratedOverlayV22', false);
+  if (!migratedOverlay && state.scripts.length > 0) {
+    for (const s of state.scripts) {
+      if (s.settings && s.settings.overlayOpacity === 0.52) {
+        s.settings.overlayOpacity = 0.18;
+        await saveScript(s);
+      }
+      if (s.settings && !s.settings.splitRatioPct) {
+        s.settings.splitRatioPct = 54;
+        s.settings.cameraFit = 'contain';
+        await saveScript(s);
+      }
+    }
+    await setPref('migratedOverlayV22', true);
+  }
 
   if (state.scripts.length === 0) {
     const starters = buildStarterScripts();

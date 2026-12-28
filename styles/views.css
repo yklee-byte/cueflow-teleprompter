@@ -504,17 +504,18 @@
 
 .chrome-reveal-btn {
   position: absolute;
-  top: calc(6px + env(safe-area-inset-top));
+  top: calc(8px + env(safe-area-inset-top));
   right: calc(10px + env(safe-area-inset-right));
-  padding: 5px 10px;
+  padding: 7px 13px;
   border-radius: var(--radius-pill);
-  background: rgba(15, 23, 42, 0.72);
-  border: 1px solid rgba(148, 163, 184, 0.3);
-  color: #cbd5e1;
-  font-size: 11px;
+  background: rgba(15, 23, 42, 0.84);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #e2e8f0;
+  font-size: 12px;
   font-weight: 700;
-  z-index: 20;
-  backdrop-filter: blur(8px);
+  z-index: 22;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
 }
 
 .chrome-reveal-btn:hover {
@@ -686,8 +687,12 @@
   max-height: 100%;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   background: #02040a;
+}
+
+.camera-video.fit-cover {
+  object-fit: cover;
 }
 
 .camera-video.mirrored {
@@ -697,18 +702,45 @@
 .camera-scrim {
   position: absolute;
   inset: 0;
-  background: rgba(4, 7, 15, 0.52);
+  background: rgba(4, 7, 15, 0.18);
   pointer-events: none;
   z-index: 2;
 }
 
-/* Split layout */
+/* Split layout (generous camera size driven by --split-ratio) */
 .studio-stage.layout-split .camera-pane {
   position: relative;
-  flex: 0 0 42%;
+  flex: 0 0 var(--split-ratio, 54%);
   inset: auto;
   border-left: 1px solid rgba(148, 163, 184, 0.22);
   order: 2;
+}
+
+/* High-clarity Overlay Mode text shadow so face stays bright & clear */
+.studio-stage.layout-overlay .prompter-content {
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.94), 0 0 18px rgba(0, 0, 0, 0.72), 0 1px 2px rgba(0, 0, 0, 0.98);
+}
+
+.studio-stage.layout-split .lens-beacon {
+  display: none !important;
+}
+.eye-line-guide.overlay-reading-strip {
+  background: linear-gradient(
+    to bottom,
+    rgba(6, 10, 20, 0.0) 0%,
+    rgba(6, 10, 20, 0.34) 22%,
+    rgba(6, 10, 20, 0.38) 50%,
+    rgba(6, 10, 20, 0.34) 78%,
+    rgba(6, 10, 20, 0.0) 100%
+  );
+  border-top: none;
+  border-bottom: none;
+}
+
+.eye-line-guide.overlay-reading-strip::before {
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: 0.6;
 }
 
 .studio-stage.layout-split .camera-scrim {
@@ -1278,6 +1310,18 @@
   }
 }
 
+.dock-util-btn {
+  background: rgba(30, 41, 59, 0.96);
+  border-color: rgba(148, 163, 184, 0.34);
+  padding: 8px 13px;
+  font-size: 13px;
+  border-radius: var(--radius-pill);
+}
+
+.dock-primary-row {
+  justify-content: center;
+}
+
 @media (max-width: 780px) {
   .editor-shell {
     flex-direction: column;
@@ -1295,9 +1339,9 @@
     flex-direction: column;
   }
   .studio-stage.layout-split .camera-pane {
-    flex: 0 0 36%;
+    flex: 0 0 var(--split-ratio, 54%);
     border-left: none;
-    border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.28);
     order: 1;
   }
   .studio-stage.layout-split .prompter-pane {

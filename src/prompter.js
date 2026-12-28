@@ -31,6 +31,12 @@ export function createPrompterEngine({
   let countdownTimer = 0;
   let isCountingDown = false;
   let isUserScrubbing = false;
+  let cameraOverlayActive = false;
+
+  function setCameraOverlayActive(active) {
+    cameraOverlayActive = Boolean(active);
+    applyVisualSettings();
+  }
 
   function getMaxScroll() {
     return Math.max(0, viewportEl.scrollHeight - viewportEl.clientHeight);
@@ -72,21 +78,32 @@ export function createPrompterEngine({
     const guidePx = Math.round(vh * (guidePct / 100));
     const topMaskH = Math.max(0, guidePx - halfBandPx);
 
-    maskTopEl.style.display = settings.showGuide && dim > 0 && topMaskH > 0 ? 'block' : 'none';
-    maskBottomEl.style.display = settings.showGuide && dim > 0 ? 'block' : 'none';
-    maskTopEl.style.height = `${topMaskH}px`;
-    maskBottomEl.style.top = `${guidePx + halfBandPx}px`;
-
-    if (isLens) {
-      maskTopEl.style.background = `linear-gradient(to bottom, rgba(4, 7, 15, ${Math.min(0.9, dim + 0.14)}), rgba(4, 7, 15, ${dim * 0.45}))`;
-      maskBottomEl.style.background = `linear-gradient(to bottom, rgba(4, 7, 15, ${dim * 0.55}), rgba(4, 7, 15, ${Math.min(0.92, dim + 0.16)}) 45%, rgba(4, 7, 15, ${Math.min(0.96, dim + 0.24)}))`;
+    // When camera is visible behind text (Overlay mode), avoid heavy black masks over the face!
+    if (cameraOverlayActive) {
+      maskTopEl.style.display = 'none';
+      maskBottomEl.style.display = 'none';
+      guideEl.classList.add('overlay-reading-strip');
+      guideEl.style.height = `${halfBandPx * 2}px`;
     } else {
-      maskTopEl.style.background = `rgba(4, 7, 15, ${dim})`;
-      maskBottomEl.style.background = `rgba(4, 7, 15, ${dim})`;
+      guideEl.classList.remove('overlay-reading-strip');
+      guideEl.style.height = '2px';
+      maskTopEl.style.display = settings.showGuide && dim > 0 && topMaskH > 0 ? 'block' : 'none';
+      maskBottomEl.style.display = settings.showGuide && dim > 0 ? 'block' : 'none';
+      maskTopEl.style.height = `${topMaskH}px`;
+      maskBottomEl.style.top = `${guidePx + halfBandPx}px`;
+
+      if (isLens) {
+        maskTopEl.style.background = `linear-gradient(to bottom, rgba(4, 7, 15, ${Math.min(0.9, dim + 0.14)}), rgba(4, 7, 15, ${dim * 0.45}))`;
+        maskBottomEl.style.background = `linear-gradient(to bottom, rgba(4, 7, 15, ${dim * 0.55}), rgba(4, 7, 15, ${Math.min(0.92, dim + 0.16)}) 45%, rgba(4, 7, 15, ${Math.min(0.96, dim + 0.24)}))`;
+      } else {
+        maskTopEl.style.background = `rgba(4, 7, 15, ${dim})`;
+        maskBottomEl.style.background = `rgba(4, 7, 15, ${dim})`;
+      }
     }
 
-    // Center first line right inside the eye-line band
-    const firstLineOffset = Math.max(0, guidePx - Math.round(settings.fontSize * settings.lineHeight * 0.52));
+    // Center first line right inside the eye-line band (with clear space under Lens Beacon)
+    const minTopClearance = isLens ? 40 : 0;
+    const firstLineOffset = Math.max(minTopClearance, guidePx - Math.round(settings.fontSize * settings.lineHeight * 0.52));
     trackEl.style.paddingTop = `${firstLineOffset}px`;
     trackEl.style.paddingBottom = `${Math.round(vh * 0.82)}px`;
   }
@@ -325,6 +342,7 @@ export function createPrompterEngine({
     getSettings: () => ({ ...settings }),
     getPlainText: () => plainText,
     getDecoratedHtml: () => decoratedHtml,
+    setCameraOverlayActive,
     refreshLayout: () => { applyVisualSettings(); emitTick(); },
   };
 }

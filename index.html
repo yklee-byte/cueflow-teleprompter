@@ -348,8 +348,21 @@
           </div>
 
           <div class="control-group">
-            <div class="control-label"><span data-i18n="bgOpacityLabel">Overlay Opacity</span><strong id="st-val-overlay">52%</strong></div>
-            <input type="range" id="st-overlay" min="15" max="92" step="1" value="52" />
+            <div class="control-label"><span data-i18n="bgOpacityLabel">Overlay Darkness</span><strong id="st-val-overlay">18%</strong></div>
+            <input type="range" id="st-overlay" min="0" max="80" step="1" value="18" />
+          </div>
+
+          <div class="control-group">
+            <div class="control-label"><span data-i18n="splitRatioLabel">Camera Frame Size</span><strong id="st-val-split">54%</strong></div>
+            <input type="range" id="st-split-ratio" min="35" max="70" step="1" value="54" />
+          </div>
+
+          <div class="control-group">
+            <div class="control-label"><span data-i18n="cameraFitLabel">Camera Framing</span></div>
+            <div style="display:flex;gap:6px;">
+              <button class="studio-btn active" data-cam-fit="contain" data-i18n="cameraFitContain">Full Face (Fit)</button>
+              <button class="studio-btn" data-cam-fit="cover" data-i18n="cameraFitCover">Fill Frame (Crop)</button>
+            </div>
           </div>
 
           <div class="control-group">
@@ -426,10 +439,12 @@
         </div>
 
         <div class="dock-controls">
-          <div class="dock-group">
+          <div class="dock-group dock-primary-row">
+            <button class="studio-btn dock-util-btn" id="st-dock-back" title="Exit">← <span data-i18n="dockBack">Back</span></button>
             <button class="studio-btn" id="st-btn-reset" title="Reset (R)">↺ <span data-i18n="reset" class="hide-mobile">Reset</span></button>
             <button class="dock-play-btn" id="st-btn-play">▶ <span data-i18n="play">Play</span></button>
             <button class="dock-rec-btn" id="st-btn-record"><span class="rec-dot"></span><span data-i18n="record">Record</span></button>
+            <button class="studio-btn dock-util-btn" id="st-dock-settings" title="Settings">⚙ <span data-i18n="dockSettings">Settings</span></button>
           </div>
 
           <div class="dock-group speed-inline">
