@@ -83,7 +83,7 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
   let facingMode = 'user'; // 'user' (front selfie) | 'environment' (back camera)
   let mirrorPreview = true;
   let aspect = '16:9';
-  let fitMode = 'contain'; // 'contain' (full face visible) | 'cover' (fill crop)
+  let fitMode = 'cover'; // 'cover' (full-bleed exact aspect ratio) | 'contain' (full uncropped face)
   let isRecording = false;
   let isActive = false;
   let usedCanvasStream = false;
@@ -342,6 +342,12 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
       if (isRecording) drawRaf = requestAnimationFrame(drawFrame);
     };
 
+    // Draw one initial frame synchronously so MediaRecorder locks onto the exact canvas aspect ratio immediately
+    isRecording = true;
+    recordStartTime = Date.now();
+    srtTimeline.start(recordStartTime);
+    drawFrame();
+
     let targetStream = stream;
     usedCanvasStream = false;
     try {
@@ -358,30 +364,48 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
 
     const mimeType = pickRecorderMimeType();
     chunks = [];
-    try {
-      recorder = mimeType
-        ? new MediaRecorder(targetStream, { mimeType, videoBitsPerSecond: 2_500_000 })
-        : new MediaRecorder(targetStream);
-    } catch {
-      // Fallback to raw stream without forced bitrate/mime if chipset rejects canvas recorder
+
+    // Try multiple configurations on canvasStream FIRST so we NEVER drop the chosen 16:9 / 9:16 / 1:1 ratio!
+    const recorderAttempts = usedCanvasStream
+      ? [
+          () => mimeType ? new MediaRecorder(canvasStream, { mimeType, videoBitsPerSecond: 2_500_000 }) : null,
+          () => mimeType ? new MediaRecorder(canvasStream, { mimeType }) : null,
+          () => new MediaRecorder(canvasStream),
+          () => { usedCanvasStream = false; return new MediaRecorder(stream); },
+        ]
+      : [
+          () => mimeType ? new MediaRecorder(stream, { mimeType }) : null,
+          () => new MediaRecorder(stream),
+        ];
+
+    recorder = null;
+    for (const make of recorderAttempts) {
       try {
-        recorder = new MediaRecorder(stream);
-        targetStream = stream;
-        usedCanvasStream = false;
+        const candidate = make();
+        if (candidate) {
+          recorder = candidate;
+          break;
+        }
       } catch {
-        return false;
+        // try next fallback while keeping canvasStream whenever possible
       }
+    }
+
+    if (!recorder) {
+      isRecording = false;
+      if (drawRaf) { cancelAnimationFrame(drawRaf); drawRaf = 0; }
+      return false;
     }
 
     recorder.ondataavailable = (e) => {
       if (e.data && e.data.size > 0) chunks.push(e.data);
     };
 
-    isRecording = true;
-    recordStartTime = Date.now();
-    srtTimeline.start(recordStartTime);
-    drawFrame();
-    recorder.start(500);
+    try {
+      recorder.start(500);
+    } catch {
+      recorder.start();
+    }
     emitState();
     return true;
   }
@@ -421,7 +445,17 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
           canvasStream = null;
         }
         emitState();
-        resolve({ blob, mime, ext, durationSec, aspect, width: outWidth, height: outHeight, srt });
+        resolve({
+          blob,
+          mime,
+          ext,
+          durationSec,
+          aspect,
+          width: outWidth,
+          height: outHeight,
+          usedCanvasStream,
+          srt,
+        });
       };
 
       // Safety timeout so Android WebView can NEVER hang forever if onstop never fires

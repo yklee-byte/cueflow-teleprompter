@@ -7,7 +7,8 @@ export const DEFAULT_SCRIPT_SETTINGS = {
   dimOpacity: 0.52,   // dimming outside reading line (0–0.85)
   overlayOpacity: 0.18, // camera overlay scrim opacity (0.00–0.80)
   splitRatioPct: 54,    // camera share in Side-by-Side mode (35–70%)
-  cameraFit: 'contain', // 'contain' (full face visible) | 'cover' (fill frame)
+  aspect: '16:9',       // '16:9' | '9:16' | '1:1' (saved per script)
+  cameraFit: 'cover',   // 'cover' (full-bleed ratio, zero black bars) | 'contain' (full uncropped face)
   subtitleEnabled: false, // burn subtitles into recorded video & export .srt
   subtitleMode: 'script', // 'script' (zero-typo synced with script/voice) | 'live' (live speech transcript)
   subtitleStyle: 'outline', // 'outline' (default frameless cinema white) | 'accent' (frameless warm yellow) | 'clean' (soft mist)
@@ -24,6 +25,39 @@ export const DEFAULT_SCRIPT_SETTINGS = {
   textAlign: 'left',    // 'left' | 'center'
   autoHideChrome: true, // auto-hide topbar during play/record in Lens-Lock
 };
+
+/**
+ * Converts internal scroll speed (px/sec, 0–140) to a friendly 0–10 level
+ * (in 0.5 steps) so presenters never have to guess what "45 px/s" means.
+ */
+export function speedPxToLevel(px = 45) {
+  const num = Number(px);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  // Smooth mapping: 1 -> 18, 4 -> 45, 7 -> 82, 10 -> 140
+  if (num <= 18) return Math.round((num / 18) * 2) / 2;
+  const norm = Math.min(1, Math.max(0, (num - 18) / (140 - 18)));
+  const level = 1 + Math.pow(norm, 1 / 1.32) * 9;
+  return Math.max(0, Math.min(10, Math.round(level * 2) / 2));
+}
+
+export function speedLevelToPx(level = 4) {
+  const lv = Math.max(0, Math.min(10, Number(level) || 0));
+  if (lv <= 0) return 0;
+  if (lv <= 1) return Math.round(lv * 18);
+  const px = 18 + Math.pow((lv - 1) / 9, 1.32) * (140 - 18);
+  return Math.round(px);
+}
+
+export function getSpeedPaceTag(level = 4, lang = 'en') {
+  const lv = Number(level) || 0;
+  if (lv <= 0) return lang === 'zh-TW' ? '手動' : 'Manual';
+  if (lv <= 2) return lang === 'zh-TW' ? '很慢' : 'Very Slow';
+  if (lv <= 3.5) return lang === 'zh-TW' ? '舒緩' : 'Relaxed';
+  if (lv <= 5) return lang === 'zh-TW' ? '自然' : 'Natural';
+  if (lv <= 7) return lang === 'zh-TW' ? '輕快' : 'Brisk';
+  if (lv <= 8.5) return lang === 'zh-TW' ? '偏快' : 'Fast';
+  return lang === 'zh-TW' ? '極快' : 'Rapid';
+}
 
 export function uid(prefix = 'id') {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {

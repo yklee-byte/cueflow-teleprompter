@@ -11,6 +11,9 @@ import {
   escapeHtml,
   downloadBlob,
   slugifyFilename,
+  speedPxToLevel,
+  speedLevelToPx,
+  getSpeedPaceTag,
 } from './utils.js';
 import {
   getAllScripts,
@@ -180,7 +183,7 @@ const editor = createEditorController({
 let pipUsedFallback = false;
 const pip = createPipController({
   onPlayPause: () => prompter.togglePlay({ useCountdown: false }),
-  onSpeedChange: (delta) => adjustSpeed(delta),
+  onSpeedChange: (delta) => adjustSpeedLevel(delta > 0 ? 0.5 : -0.5),
   onFontChange: (delta) => adjustFont(delta),
   onReset: () => {
     prompter.reset();
@@ -538,8 +541,9 @@ async function handleImportFile(file) {
 // ========== EDITOR SETTINGS SYNC ==========
 function syncEditorSettingsUI(settings) {
   const s = { ...DEFAULT_SCRIPT_SETTINGS, ...(settings || {}) };
-  $('ed-speed').value = String(s.speed);
-  $('ed-val-speed').textContent = String(s.speed);
+  const lv = speedPxToLevel(s.speed);
+  $('ed-speed').value = String(lv);
+  $('ed-val-speed').textContent = `${lv} · ${getSpeedPaceTag(lv, i18n.getLang())}`;
   $('ed-font').value = String(s.fontSize);
   $('ed-val-font').textContent = `${s.fontSize}px`;
   $('ed-lh').value = String(s.lineHeight);
@@ -554,8 +558,10 @@ function syncEditorSettingsUI(settings) {
 // ========== STUDIO SETTINGS SYNC ==========
 function syncStudioSettingsUI(settings) {
   const s = { ...DEFAULT_SCRIPT_SETTINGS, ...(settings || {}) };
-  $('st-speed').value = String(s.speed);
-  $('st-val-speed').textContent = String(s.speed);
+  const lv = speedPxToLevel(s.speed);
+  $('st-speed').value = String(lv);
+  $('st-val-speed').textContent = String(lv);
+  $('st-val-speed').title = getSpeedPaceTag(lv, i18n.getLang());
   $('st-font').value = String(s.fontSize);
   $('st-val-font').textContent = `${s.fontSize}px`;
   $('st-lh').value = String(s.lineHeight);
@@ -575,7 +581,9 @@ function syncStudioSettingsUI(settings) {
   $('st-val-split').textContent = `${splitRatio}%`;
   $('studio-stage').style.setProperty('--split-ratio', `${splitRatio}%`);
 
-  const fit = s.cameraFit === 'cover' ? 'cover' : 'contain';
+  const savedAspect = ['16:9', '9:16', '1:1'].includes(s.aspect) ? s.aspect : '16:9';
+  camera.setAspect(savedAspect);
+  const fit = s.cameraFit === 'contain' ? 'contain' : 'cover';
   camera.setFitMode(fit);
   document.querySelectorAll('[data-cam-fit]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.camFit === fit);
@@ -672,10 +680,10 @@ async function persistScriptSetting(partial) {
   }
 }
 
-function adjustSpeed(delta) {
-  const cur = prompter.getSettings().speed;
-  const next = Math.max(10, Math.min(200, cur + delta));
-  persistScriptSetting({ speed: next });
+function adjustSpeedLevel(deltaLevel) {
+  const curLv = speedPxToLevel(prompter.getSettings().speed);
+  const nextLv = Math.max(0, Math.min(10, Math.round((curLv + deltaLevel) * 2) / 2));
+  persistScriptSetting({ speed: speedLevelToPx(nextLv) });
 }
 
 function adjustFont(delta) {
@@ -824,6 +832,10 @@ async function handleStopRecording({ skipPreview = false } = {}) {
     } catch (saveErr) {
       console.error('Failed to persist take in IndexedDB:', saveErr);
       showToast(i18n.t('takeSaveWarn'), 'error');
+    }
+
+    if (result.usedCanvasStream === false) {
+      showToast(i18n.t('aspectFallbackWarn'), 'info');
     }
 
     if (!skipPreview) {
@@ -1321,9 +1333,9 @@ function bindEvents() {
 
   // Editor per-script settings sliders
   $('ed-speed').addEventListener('input', (e) => {
-    const v = Number(e.target.value);
-    $('ed-val-speed').textContent = String(v);
-    editor.updateSetting('speed', v);
+    const lv = Number(e.target.value);
+    $('ed-val-speed').textContent = `${lv} · ${getSpeedPaceTag(lv, i18n.getLang())}`;
+    editor.updateSetting('speed', speedLevelToPx(lv));
   });
   $('ed-font').addEventListener('input', (e) => {
     const v = Number(e.target.value);
@@ -1411,9 +1423,9 @@ function bindEvents() {
     voiceFollow.resetCursor(0);
   });
   $('st-btn-record').addEventListener('click', handleToggleRecording);
-  $('st-speed-down').addEventListener('click', () => adjustSpeed(-5));
-  $('st-speed-up').addEventListener('click', () => adjustSpeed(5));
-  $('st-speed').addEventListener('input', (e) => persistScriptSetting({ speed: Number(e.target.value) }));
+  $('st-speed-down').addEventListener('click', () => adjustSpeedLevel(-0.5));
+  $('st-speed-up').addEventListener('click', () => adjustSpeedLevel(0.5));
+  $('st-speed').addEventListener('input', (e) => persistScriptSetting({ speed: speedLevelToPx(Number(e.target.value)) }));
   $('st-font-down').addEventListener('click', () => adjustFont(-2));
   $('st-font-up').addEventListener('click', () => adjustFont(2));
 
@@ -1472,7 +1484,11 @@ function bindEvents() {
 
   // Camera options
   document.querySelectorAll('[data-aspect]').forEach((btn) => {
-    btn.addEventListener('click', () => camera.setAspect(btn.dataset.aspect));
+    btn.addEventListener('click', () => {
+      const nextAspect = btn.dataset.aspect;
+      camera.setAspect(nextAspect);
+      persistScriptSetting({ aspect: nextAspect });
+    });
   });
   $('st-mirror-preview').addEventListener('change', (e) => camera.setMirror(e.target.checked));
   $('st-cam-select').addEventListener('change', async (e) => {
@@ -1557,10 +1573,10 @@ function bindEvents() {
       prompter.togglePlay({ useCountdown: false });
     } else if (e.code === 'ArrowUp' || e.key === '+' || e.key === '=') {
       e.preventDefault();
-      adjustSpeed(5);
+      adjustSpeedLevel(0.5);
     } else if (e.code === 'ArrowDown' || e.key === '-') {
       e.preventDefault();
-      adjustSpeed(-5);
+      adjustSpeedLevel(-0.5);
     } else if (e.code === 'ArrowRight') {
       e.preventDefault();
       prompter.nudge(120);
@@ -1652,6 +1668,19 @@ async function init() {
       }
     }
     await setPref('migratedSubStyleV262', true);
+  }
+
+  // One-time migration to full-bleed ratio recording ('cover') so 16:9 / 9:16 / 1:1 look distinct
+  const migratedV280 = await getPref('migratedV280AspectFit', false);
+  if (!migratedV280 && state.scripts.length > 0) {
+    for (const s of state.scripts) {
+      if (s.settings) {
+        s.settings.cameraFit = 'cover';
+        if (!s.settings.aspect) s.settings.aspect = '16:9';
+        await saveScript(s);
+      }
+    }
+    await setPref('migratedV280AspectFit', true);
   }
 
   if (state.scripts.length === 0) {

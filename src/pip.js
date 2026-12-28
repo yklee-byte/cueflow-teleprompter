@@ -1,3 +1,5 @@
+import { speedPxToLevel } from './utils.js';
+
 /**
  * Hybrid Floating Teleprompter Controller (v2.5.0).
  *
@@ -481,7 +483,7 @@ export function createPipController({ onPlayPause, onSpeedChange, onFontChange, 
       playBtn.textContent = isPlaying ? lbl.pause : lbl.play;
     }
     if (speedLabel && speed !== undefined) {
-      speedLabel.textContent = String(speed);
+      speedLabel.textContent = String(speedPxToLevel(speed));
     }
     if (guideEl) {
       if (showGuide !== undefined) guideEl.style.display = showGuide ? 'block' : 'none';
