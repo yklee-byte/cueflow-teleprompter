@@ -170,11 +170,23 @@ const editor = createEditorController({
   },
 });
 
+let pipUsedFallback = false;
 const pip = createPipController({
   onPlayPause: () => prompter.togglePlay({ useCountdown: false }),
   onSpeedChange: (delta) => adjustSpeed(delta),
   onReset: () => prompter.reset(),
   onStateChange: () => syncStudioButtons(),
+  onFallback: () => {
+    pipUsedFallback = true;
+    showToast(i18n.t('pipFallbackToast'), 'info');
+  },
+  getLabels: () => ({
+    title: i18n.t('pipFloatTitle'),
+    play: i18n.t('play'),
+    pause: i18n.t('pause'),
+    reset: i18n.t('reset'),
+    close: i18n.t('close'),
+  }),
 });
 
 const voiceFollow = createVoiceFollow({
@@ -284,6 +296,7 @@ async function switchView(nextView) {
   if (state.view === 'studio' && nextView !== 'studio') {
     prompter.stop();
     voiceFollow.stop();
+    pip.close();
     releaseWakeLock();
     state.chromeForceShown = false;
     if (camera.getState().isRecording) {
@@ -1147,12 +1160,17 @@ function bindEvents() {
   $('st-btn-mirror-v').addEventListener('click', () => persistScriptSetting({ mirrorV: !prompter.getSettings().mirrorV }));
   $('st-btn-guide').addEventListener('click', () => persistScriptSetting({ showGuide: !prompter.getSettings().showGuide }));
   $('st-btn-pip').addEventListener('click', async () => {
-    await pip.open({
+    const wasOpen = pip.isOpen();
+    pipUsedFallback = false;
+    const opened = await pip.open({
       html: prompter.getDecoratedHtml(),
       isPlaying: prompter.getIsPlaying(),
       ...prompter.getSettings(),
       progressRatio: prompter.getProgressRatio(),
     });
+    if (!wasOpen && opened && pip.getMode() === 'in-app' && !pipUsedFallback) {
+      showToast(i18n.t('pipInAppToast'), 'info');
+    }
     syncStudioButtons();
   });
 

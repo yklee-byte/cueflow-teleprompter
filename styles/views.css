@@ -1350,6 +1350,150 @@
   }
 }
 
+/* ========== IN-APP DRAGGABLE FLOATING TELEPROMPTER CARD ========== */
+.floating-card {
+  --fc-alpha: 0.78;
+  position: fixed;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  background: rgba(7, 11, 20, var(--fc-alpha));
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  border-radius: 14px;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+  touch-action: none;
+  color: #f8fafc;
+}
+
+.fc-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  background: rgba(15, 23, 42, 0.88);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+  cursor: grab;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.fc-header:active {
+  cursor: grabbing;
+}
+
+.fc-grip {
+  font-size: 12px;
+  font-weight: 700;
+  color: #7dd3fc;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.fc-actions,
+.fc-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.fc-btn {
+  background: rgba(30, 41, 59, 0.92);
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 7px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.fc-btn:hover {
+  background: rgba(51, 65, 85, 0.96);
+}
+
+.fc-btn.primary {
+  background: #38bdf8;
+  border-color: #38bdf8;
+  color: #04121f;
+}
+
+.fc-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.fc-scroll {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 18px 14px 65%;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+.fc-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.fc-content {
+  text-align: center;
+  font-weight: 600;
+  line-height: 1.5;
+  word-break: break-word;
+  transform-origin: center top;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+}
+
+.fc-content p { margin-bottom: 0.6em; }
+.fc-content h2, .fc-content h3 { color: #38bdf8; margin: 0.6em 0 0.35em; font-size: 1.1em; }
+
+.fc-guide {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 28%;
+  height: 2px;
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.85), rgba(56, 189, 248, 0.2) 35%, rgba(56, 189, 248, 0.2) 65%, rgba(56, 189, 248, 0.85));
+  pointer-events: none;
+}
+
+.fc-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 28px 6px 10px;
+  background: rgba(15, 23, 42, 0.86);
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
+  flex-shrink: 0;
+}
+
+.fc-speed {
+  font-size: 12px;
+  font-weight: 700;
+  min-width: 26px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: #e2e8f0;
+}
+
+.fc-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+  background: linear-gradient(135deg, transparent 52%, rgba(56, 189, 248, 0.78) 54%, transparent 60%, transparent 74%, rgba(56, 189, 248, 0.78) 76%);
+  touch-action: none;
+}
+
 /* ========== RESPONSIVE ========== */
 @media (max-width: 1120px) {
   .editor-sidebar {
