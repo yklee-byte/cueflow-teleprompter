@@ -78,6 +78,23 @@ function splitLongSegment(seg, maxUnits = 30) {
   return out;
 }
 
+/**
+ * Extracts only spoken body text from script HTML by skipping section headings
+ * (h1–h4) so internal outline titles never leak into viewer-facing subtitles.
+ */
+export function extractSpokenTextFromHtml(html = '') {
+  const div = document.createElement('div');
+  div.innerHTML = html || '';
+  const hasBodyContent = Array.from(div.querySelectorAll('p, li, blockquote'))
+    .some((el) => (el.textContent || '').replace(/\[[^\]]{1,40}\]/g, '').trim().length > 0);
+  if (hasBodyContent) {
+    div.querySelectorAll('h1, h2, h3, h4').forEach((h) => h.remove());
+  }
+  div.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
+  div.querySelectorAll('p, div, li, blockquote').forEach((el) => el.append('\n'));
+  return (div.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export function splitScriptIntoSubtitleChunks(plainText = '') {
   // Remove bracketed speaker cues like [PAUSE], [停頓], [換投影片 2], [SMILE]
   const clean = String(plainText || '')

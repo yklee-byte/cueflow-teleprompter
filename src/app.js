@@ -27,7 +27,7 @@ import {
 import { buildStarterScripts } from './sampleScripts.js';
 import { importScriptFile, exportScript } from './fileParser.js';
 import { createVoiceFollow } from './voiceFollow.js';
-import { splitScriptIntoSubtitleChunks, getSubtitleAtRatio } from './subtitles.js';
+import { extractSpokenTextFromHtml, splitScriptIntoSubtitleChunks, getSubtitleAtRatio } from './subtitles.js';
 import { createCameraManager } from './camera.js';
 import { createPipController } from './pip.js';
 import { createEditorController } from './editor.js';
@@ -397,7 +397,7 @@ async function switchView(nextView) {
     state.activeScriptId = active.id;
     $('st-script-title').textContent = active.title;
     prompter.loadScript(active);
-    state.subtitleChunks = splitScriptIntoSubtitleChunks(prompter.getPlainText());
+    state.subtitleChunks = splitScriptIntoSubtitleChunks(extractSpokenTextFromHtml(active.contentHtml));
     state.liveSpokenText = '';
     voiceFollow.setScriptText(prompter.getPlainText());
     syncStudioSettingsUI(prompter.getSettings());
@@ -1520,6 +1520,21 @@ async function init() {
       }
     }
     await setPref('migratedOverlayV22', true);
+  }
+
+  // One-time gentle cleanup to remove promotional starter headings so demos feel professional
+  const cleanedStarters = await getPref('cleanedStarterHeadingsV261', false);
+  if (!cleanedStarters && state.scripts.length > 0) {
+    for (const s of state.scripts) {
+      const cleaned = (s.contentHtml || '')
+        .replace(/<h2>\s*歡迎使用\s*CueFlow\s*提詞機\s*<\/h2>\s*/gi, '')
+        .replace(/<h2>\s*Welcome\s+to\s+CueFlow\s+Teleprompter\s*<\/h2>\s*/gi, '');
+      if (cleaned !== s.contentHtml) {
+        s.contentHtml = cleaned;
+        await saveScript(s);
+      }
+    }
+    await setPref('cleanedStarterHeadingsV261', true);
   }
 
   if (state.scripts.length === 0) {

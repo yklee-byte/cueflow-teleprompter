@@ -7,7 +7,6 @@ export function buildStarterScripts() {
       id: 'starter_zh_tw',
       title: '知識分享開場示範（繁體中文）',
       contentHtml: `
-<h2>歡迎使用 CueFlow 提詞機</h2>
 <p>[微笑] 哈囉大家好！今天我想用三分鐘，跟大家分享一個我最近學到、而且非常實用的高效習慣。</p>
 <p>[停頓]</p>
 <p>在開始之前，你可以試試看調整這個提詞機的<strong>捲動速度</strong>、<strong>字體大小</strong>，或者開啟上方工具列的<mark class="hl-cyan">語音跟讀</mark>模式——只要你開口說話，文字就會自動跟著你的節奏移動！</p>
@@ -29,7 +28,6 @@ export function buildStarterScripts() {
       id: 'starter_en',
       title: 'Welcome Presentation Demo (English)',
       contentHtml: `
-<h2>Welcome to CueFlow Teleprompter</h2>
 <p>[SMILE] Hey everyone! Today I want to share a practical idea in under two minutes — straight into the camera, with zero ads and zero watermarks.</p>
 <p>[PAUSE]</p>
 <p>Notice how the <mark class="hl-cyan">eye-line focus bar</mark> keeps your gaze right near the lens while gently dimming the surrounding lines so you never lose your place.</p>
