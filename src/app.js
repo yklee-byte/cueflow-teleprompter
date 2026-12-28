@@ -261,7 +261,7 @@ function renderLiveSubtitle() {
     wrap.classList.add('hidden');
     return;
   }
-  pill.className = `live-subtitle-pill style-${s.subtitleStyle || 'clean'} size-${s.subtitleSize || 'm'}`;
+  pill.className = `live-subtitle-pill style-${s.subtitleStyle || 'outline'} size-${s.subtitleSize || 'm'}`;
   pill.textContent = text;
   wrap.classList.remove('hidden');
 }
@@ -273,7 +273,7 @@ const camera = createCameraManager({
     return {
       enabled: Boolean(s.subtitleEnabled),
       text: getActiveSubtitleText(),
-      style: s.subtitleStyle || 'clean',
+      style: s.subtitleStyle || 'outline',
       size: s.subtitleSize || 'm',
     };
   },
@@ -594,7 +594,7 @@ function syncStudioSettingsUI(settings) {
     btn.classList.toggle('active', btn.dataset.subMode === (s.subtitleMode || 'script'));
   });
   document.querySelectorAll('[data-sub-style]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.subStyle === (s.subtitleStyle || 'clean'));
+    btn.classList.toggle('active', btn.dataset.subStyle === (s.subtitleStyle || 'outline'));
   });
   document.querySelectorAll('[data-sub-size]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.subSize === (s.subtitleSize || 'm'));
@@ -1535,6 +1535,18 @@ async function init() {
       }
     }
     await setPref('cleanedStarterHeadingsV261', true);
+  }
+
+  // One-time migration to frameless cinema white subtitles as default
+  const migratedSubStyle = await getPref('migratedSubStyleV262', false);
+  if (!migratedSubStyle && state.scripts.length > 0) {
+    for (const s of state.scripts) {
+      if (s.settings && (!s.settings.subtitleStyle || s.settings.subtitleStyle === 'clean')) {
+        s.settings.subtitleStyle = 'outline';
+        await saveScript(s);
+      }
+    }
+    await setPref('migratedSubStyleV262', true);
   }
 
   if (state.scripts.length === 0) {

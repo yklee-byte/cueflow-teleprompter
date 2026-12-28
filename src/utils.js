@@ -10,7 +10,7 @@ export const DEFAULT_SCRIPT_SETTINGS = {
   cameraFit: 'contain', // 'contain' (full face visible) | 'cover' (fill frame)
   subtitleEnabled: false, // burn subtitles into recorded video & export .srt
   subtitleMode: 'script', // 'script' (zero-typo synced with script/voice) | 'live' (live speech transcript)
-  subtitleStyle: 'clean', // 'clean' | 'outline' | 'accent'
+  subtitleStyle: 'outline', // 'outline' (default frameless cinema white) | 'accent' (frameless warm yellow) | 'clean' (soft mist)
   subtitleSize: 'm',      // 's' | 'm' | 'l'
   countdownSec: 3,    // 0 | 3 | 5 | 10
   mirrorH: false,

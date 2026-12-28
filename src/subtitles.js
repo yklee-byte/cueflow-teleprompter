@@ -185,7 +185,7 @@ export function drawSubtitleOnCanvas(ctx, canvasW, canvasH, text, options = {}) 
   const clean = String(text || '').trim();
   if (!clean) return;
 
-  const style = options.style || 'clean'; // 'clean' | 'outline' | 'accent'
+  const style = options.style || 'outline'; // 'outline' | 'accent' | 'clean'
   const sizeKey = options.size || 'm';    // 's' | 'm' | 'l'
   const sizeScale = sizeKey === 's' ? 0.82 : sizeKey === 'l' ? 1.2 : 1.0;
 
@@ -220,31 +220,42 @@ export function drawSubtitleOnCanvas(ctx, canvasW, canvasH, text, options = {}) 
   const centerX = canvasW / 2;
 
   if (style === 'clean') {
-    drawRoundedRect(ctx, boxX, boxY, boxW, boxH, Math.round(fontSize * 0.34));
-    ctx.fillStyle = 'rgba(6, 10, 20, 0.76)';
+    // Ultra-subtle translucent mist (only for very busy backgrounds)
+    drawRoundedRect(ctx, boxX, boxY, boxW, boxH, Math.round(fontSize * 0.38));
+    ctx.fillStyle = 'rgba(6, 10, 20, 0.34)';
     ctx.fill();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+    ctx.shadowBlur = Math.max(4, Math.round(fontSize * 0.16));
+    ctx.shadowOffsetY = 2;
     ctx.fillStyle = '#f8fafc';
     lines.forEach((line, i) => {
       const y = boxY + padY + lineHeight * (i + 0.5);
       ctx.fillText(line, centerX, y);
     });
   } else if (style === 'accent') {
-    drawRoundedRect(ctx, boxX, boxY, boxW, boxH, Math.round(fontSize * 0.3));
-    ctx.fillStyle = 'rgba(10, 12, 18, 0.88)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
-    ctx.lineWidth = Math.max(2, Math.round(fontSize * 0.06));
-    ctx.stroke();
+    // Frameless warm yellow with soft dark edge (zero black box!)
+    ctx.lineJoin = 'round';
+    ctx.miterLimit = 2;
+    ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.11));
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+    ctx.shadowBlur = Math.max(8, Math.round(fontSize * 0.32));
+    ctx.shadowOffsetY = Math.max(1, Math.round(fontSize * 0.06));
     ctx.fillStyle = '#fde047';
     lines.forEach((line, i) => {
       const y = boxY + padY + lineHeight * (i + 0.5);
+      ctx.strokeText(line, centerX, y);
       ctx.fillText(line, centerX, y);
     });
   } else {
-    // 'outline' — Cinema crisp white text with dark border
+    // 'outline' (default) — Frameless Cinema soft-glow white text, zero black box!
     ctx.lineJoin = 'round';
-    ctx.lineWidth = Math.max(4, Math.round(fontSize * 0.16));
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
+    ctx.miterLimit = 2;
+    ctx.lineWidth = Math.max(2.5, Math.round(fontSize * 0.1));
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.62)';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
+    ctx.shadowBlur = Math.max(10, Math.round(fontSize * 0.36));
+    ctx.shadowOffsetY = Math.max(1, Math.round(fontSize * 0.06));
     ctx.fillStyle = '#ffffff';
     lines.forEach((line, i) => {
       const y = boxY + padY + lineHeight * (i + 0.5);
