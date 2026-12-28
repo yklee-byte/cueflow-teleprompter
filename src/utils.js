@@ -8,6 +8,10 @@ export const DEFAULT_SCRIPT_SETTINGS = {
   overlayOpacity: 0.18, // camera overlay scrim opacity (0.00–0.80)
   splitRatioPct: 54,    // camera share in Side-by-Side mode (35–70%)
   cameraFit: 'contain', // 'contain' (full face visible) | 'cover' (fill frame)
+  subtitleEnabled: false, // burn subtitles into recorded video & export .srt
+  subtitleMode: 'script', // 'script' (zero-typo synced with script/voice) | 'live' (live speech transcript)
+  subtitleStyle: 'clean', // 'clean' | 'outline' | 'accent'
+  subtitleSize: 'm',      // 's' | 'm' | 'l'
   countdownSec: 3,    // 0 | 3 | 5 | 10
   mirrorH: false,
   mirrorV: false,

@@ -14,7 +14,7 @@ export function isVoiceFollowSupported() {
   return Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
 }
 
-export function createVoiceFollow({ onProgress, onStatus, onError }) {
+export function createVoiceFollow({ onProgress, onStatus, onTranscript, onError }) {
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   let recognition = null;
   let running = false;
@@ -130,10 +130,14 @@ export function createVoiceFollow({ onProgress, onStatus, onError }) {
 
       recognition.onresult = (event) => {
         let latest = '';
+        let latestFinal = '';
         for (let i = event.resultIndex; i < event.results.length; i++) {
-          latest += event.results[i][0].transcript;
+          const piece = event.results[i][0].transcript;
+          latest += piece;
+          if (event.results[i].isFinal) latestFinal += piece;
         }
         if (latest.trim()) {
+          onTranscript?.(latest.trim(), Boolean(latestFinal));
           matchSpokenTail(latest);
         }
       };

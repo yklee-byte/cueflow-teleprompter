@@ -951,6 +951,75 @@
   border-color: #86efac;
 }
 
+/* ========== LIVE SUBTITLE PREVIEW OVERLAY (v2.6.0) ========== */
+.live-subtitle-wrap {
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  bottom: 18px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 19;
+}
+
+.live-subtitle-pill {
+  max-width: 100%;
+  text-align: center;
+  font-weight: 700;
+  line-height: 1.35;
+  padding: 6px 14px;
+  border-radius: 10px;
+  word-break: break-word;
+}
+
+.live-subtitle-pill.size-s { font-size: 14px; }
+.live-subtitle-pill.size-m { font-size: 17px; }
+.live-subtitle-pill.size-l { font-size: 21px; }
+
+.live-subtitle-pill.style-clean {
+  background: rgba(6, 10, 20, 0.78);
+  color: #f8fafc;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+
+.live-subtitle-pill.style-outline {
+  background: transparent;
+  color: #ffffff;
+  text-shadow:
+    -1.5px -1.5px 0 #000,
+     1.5px -1.5px 0 #000,
+    -1.5px  1.5px 0 #000,
+     1.5px  1.5px 0 #000,
+     0      2px   6px rgba(0, 0, 0, 0.9);
+}
+
+.live-subtitle-pill.style-accent {
+  background: rgba(10, 12, 18, 0.9);
+  border: 1.5px solid rgba(250, 204, 21, 0.85);
+  color: #fde047;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+
+.studio-btn.cc-active {
+  background: rgba(250, 204, 21, 0.22);
+  border-color: #facc15;
+  color: #fef08a;
+}
+
+.subtitle-panel {
+  background: rgba(66, 32, 6, 0.26);
+  border-color: rgba(250, 204, 21, 0.34);
+}
+
+.subtitle-panel .lens-panel-head {
+  color: #fde047;
+}
+
+.subtitle-panel .lens-panel-head input[type="checkbox"] {
+  accent-color: #facc15;
+}
+
 .countdown-overlay {
   position: absolute;
   inset: 0;
@@ -1609,13 +1678,17 @@
     flex-wrap: nowrap;
     gap: 4px;
   }
-  .studio-top-left .studio-btn,
+  .studio-view.lens-lock-on .stage-status {
+  top: calc(34px + env(safe-area-inset-top));
+}
+
+.studio-top-left .studio-btn,
   .studio-top-right .studio-btn {
     padding: 6px 8px;
     min-height: 34px;
   }
   .studio-top-left .cam-label {
-    font-size: 11.5px;
+    display: none;
   }
   .segmented-modes {
     order: 3;

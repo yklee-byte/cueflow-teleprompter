@@ -1,3 +1,5 @@
+import { drawSubtitleOnCanvas, createSrtTimeline } from './subtitles.js';
+
 /**
  * Android/iOS-hardened local camera preview & watermark-free aspect-ratio recorder.
  * - Uses a 3-tier getUserMedia fallback cascade for reliable Android Chrome & WebView startup
@@ -68,7 +70,7 @@ function waitForVideoReady(videoEl, timeoutMs = 3000) {
   });
 }
 
-export function createCameraManager({ previewVideoEl, onStateChange }) {
+export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle }) {
   let stream = null;
   let recorder = null;
   let chunks = [];
@@ -84,6 +86,7 @@ export function createCameraManager({ previewVideoEl, onStateChange }) {
   let fitMode = 'contain'; // 'contain' (full face visible) | 'cover' (fill crop)
   let isRecording = false;
   let isActive = false;
+  const srtTimeline = createSrtTimeline();
 
   function emitState() {
     onStateChange?.({ isActive, isRecording, aspect, fitMode, mirrorPreview, facingMode });
@@ -321,6 +324,15 @@ export function createCameraManager({ previewVideoEl, onStateChange }) {
       ctx.drawImage(previewVideoEl, sx, sy, sw, sh, dx, dy, dw, dh);
       ctx.restore();
 
+      // Burn crisp broadcast subtitles AFTER mirror restore so text is always readable!
+      const sub = getSubtitle?.();
+      if (sub && sub.enabled && sub.text) {
+        drawSubtitleOnCanvas(ctx, w, h, sub.text, { style: sub.style, size: sub.size });
+        srtTimeline.pushText(sub.text);
+      } else if (sub && sub.enabled) {
+        srtTimeline.pushText('');
+      }
+
       if (isRecording) drawRaf = requestAnimationFrame(drawFrame);
     };
 
@@ -357,6 +369,7 @@ export function createCameraManager({ previewVideoEl, onStateChange }) {
 
     isRecording = true;
     recordStartTime = Date.now();
+    srtTimeline.start(recordStartTime);
     drawFrame();
     recorder.start(500);
     emitState();
@@ -377,6 +390,7 @@ export function createCameraManager({ previewVideoEl, onStateChange }) {
         const blob = new Blob(chunks, { type: mime });
         const ext = mime.includes('mp4') ? 'mp4' : 'webm';
         const durationSec = Math.max(1, Math.round((Date.now() - started) / 1000));
+        const srt = srtTimeline.finish(Date.now());
         chunks = [];
         recorder = null;
         isRecording = false;
@@ -385,7 +399,7 @@ export function createCameraManager({ previewVideoEl, onStateChange }) {
           canvasStream = null;
         }
         emitState();
-        resolve({ blob, mime, ext, durationSec, aspect });
+        resolve({ blob, mime, ext, durationSec, aspect, srt });
       };
       try {
         activeRecorder.stop();

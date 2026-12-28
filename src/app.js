@@ -27,6 +27,7 @@ import {
 import { buildStarterScripts } from './sampleScripts.js';
 import { importScriptFile, exportScript } from './fileParser.js';
 import { createVoiceFollow } from './voiceFollow.js';
+import { splitScriptIntoSubtitleChunks, getSubtitleAtRatio } from './subtitles.js';
 import { createCameraManager } from './camera.js';
 import { createPipController } from './pip.js';
 import { createEditorController } from './editor.js';
@@ -47,6 +48,9 @@ const state = {
   objectUrls: [],
   wakeLock: null,
   chromeForceShown: false,
+  subtitleChunks: [],
+  liveSpokenText: '',
+  liveSpokenTimer: 0,
 };
 
 const LENS_PRESETS = {
@@ -200,6 +204,18 @@ const voiceFollow = createVoiceFollow({
   onProgress: (ratio) => {
     prompter.glideToVoiceRatio(ratio);
   },
+  onTranscript: (text) => {
+    // Keep the most recent concise spoken phrase for Live Speech subtitle mode
+    const clean = text.trim();
+    const maxLen = /[\u3400-\u9fff]/.test(clean) ? 28 : 68;
+    state.liveSpokenText = clean.length > maxLen ? clean.slice(-maxLen) : clean;
+    clearTimeout(state.liveSpokenTimer);
+    state.liveSpokenTimer = setTimeout(() => {
+      state.liveSpokenText = '';
+      renderLiveSubtitle();
+    }, 3200);
+    renderLiveSubtitle();
+  },
   onStatus: (status) => {
     const pill = $('st-pill-voice');
     const lbl = $('st-voice-label');
@@ -221,8 +237,46 @@ const voiceFollow = createVoiceFollow({
   },
 });
 
+function getActiveSubtitleText() {
+  const s = prompter.getSettings();
+  if (!s.subtitleEnabled) return '';
+  if (s.subtitleMode === 'live') {
+    return state.liveSpokenText || '';
+  }
+  // Script Sync mode: clean zero-typo subtitle synced with current reading / voice-follow position
+  return getSubtitleAtRatio(state.subtitleChunks, prompter.getProgressRatio());
+}
+
+function renderLiveSubtitle() {
+  const wrap = $('st-live-subtitle-wrap');
+  const pill = $('st-live-subtitle');
+  if (!wrap || !pill) return;
+  const s = prompter.getSettings();
+  if (!s.subtitleEnabled) {
+    wrap.classList.add('hidden');
+    return;
+  }
+  const text = getActiveSubtitleText();
+  if (!text) {
+    wrap.classList.add('hidden');
+    return;
+  }
+  pill.className = `live-subtitle-pill style-${s.subtitleStyle || 'clean'} size-${s.subtitleSize || 'm'}`;
+  pill.textContent = text;
+  wrap.classList.remove('hidden');
+}
+
 const camera = createCameraManager({
   previewVideoEl: $('camera-video'),
+  getSubtitle: () => {
+    const s = prompter.getSettings();
+    return {
+      enabled: Boolean(s.subtitleEnabled),
+      text: getActiveSubtitleText(),
+      style: s.subtitleStyle || 'clean',
+      size: s.subtitleSize || 'm',
+    };
+  },
   onStateChange: (camState) => {
     const pane = $('camera-pane');
     pane.classList.toggle('hidden-cam', !camState.isActive);
@@ -247,6 +301,7 @@ const prompter = createPrompterEngine({
   onTick: ({ ratio, elapsedSec, remainingSec, isPlaying, settings, html }) => {
     $('st-time-elapsed').textContent = formatDuration(elapsedSec);
     $('st-time-remaining').textContent = `−${formatDuration(remainingSec)}`;
+    renderLiveSubtitle();
     pip.update({
       html,
       isPlaying,
@@ -265,7 +320,7 @@ const prompter = createPrompterEngine({
     const btn = $('st-btn-play');
     btn.classList.toggle('playing', playing);
     btn.innerHTML = playing ? `⏸ <span>${escapeHtml(i18n.t('pause'))}</span>` : `▶ <span>${escapeHtml(i18n.t('play'))}</span>`;
-    if (playing && voiceFollow.isRunning()) {
+    if (playing && voiceFollow.isRunning() && !(prompter.getSettings().subtitleEnabled && prompter.getSettings().subtitleMode === 'live')) {
       voiceFollow.stop();
     }
     if (playing || camera.getState().isRecording || voiceFollow.isRunning()) {
@@ -342,10 +397,13 @@ async function switchView(nextView) {
     state.activeScriptId = active.id;
     $('st-script-title').textContent = active.title;
     prompter.loadScript(active);
+    state.subtitleChunks = splitScriptIntoSubtitleChunks(prompter.getPlainText());
+    state.liveSpokenText = '';
     voiceFollow.setScriptText(prompter.getPlainText());
     syncStudioSettingsUI(prompter.getSettings());
     setStudioLayout(state.studioLayout);
     updateStudioChromeVisibility();
+    renderLiveSubtitle();
     setTimeout(() => prompter.refreshLayout(), 60);
   } else if (nextView === 'takes') {
     await renderTakes();
@@ -530,6 +588,19 @@ function syncStudioSettingsUI(settings) {
     btn.classList.toggle('active', btn.dataset.textAlign === (s.textAlign || (s.lensLock ? 'center' : 'left')));
   });
 
+  // Subtitles UI controls
+  $('st-sub-toggle').checked = Boolean(s.subtitleEnabled);
+  document.querySelectorAll('[data-sub-mode]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.subMode === (s.subtitleMode || 'script'));
+  });
+  document.querySelectorAll('[data-sub-style]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.subStyle === (s.subtitleStyle || 'clean'));
+  });
+  document.querySelectorAll('[data-sub-size]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.subSize === (s.subtitleSize || 'm'));
+  });
+  renderLiveSubtitle();
+
   document.querySelectorAll('#st-text-colors .color-chip').forEach((chip) => {
     chip.classList.toggle('active', chip.dataset.color === s.textColor);
   });
@@ -542,6 +613,7 @@ function syncStudioButtons() {
   const camState = camera.getState();
 
   $('st-btn-lens-lock').classList.toggle('lens-active', Boolean(s.lensLock));
+  $('st-btn-cc').classList.toggle('cc-active', Boolean(s.subtitleEnabled));
   $('st-btn-mirror-h').classList.toggle('active', Boolean(s.mirrorH));
   $('st-btn-mirror-v').classList.toggle('active', Boolean(s.mirrorV));
   $('st-btn-guide').classList.toggle('active', Boolean(s.showGuide));
@@ -689,6 +761,13 @@ async function handleToggleRecording() {
   const started = camera.startRecording();
   if (!started) return;
 
+  // If Live Speech subtitle mode is enabled and mic recognizer isn't already running, start it!
+  const subSettings = prompter.getSettings();
+  if (subSettings.subtitleEnabled && subSettings.subtitleMode === 'live' && !voiceFollow.isRunning() && voiceFollow.isSupported()) {
+    voiceFollow.setScriptText(prompter.getPlainText());
+    voiceFollow.start(subSettings.speechLang || 'zh-TW');
+  }
+
   clearInterval(state.recTimerInterval);
   state.recTimerInterval = setInterval(() => {
     $('st-rec-timer').textContent = formatDuration(camera.getState().elapsedSec);
@@ -719,6 +798,7 @@ async function handleStopRecording() {
     size: result.blob.size,
     durationSec: result.durationSec,
     aspect: result.aspect,
+    srt: result.srt || '',
     createdAt: Date.now(),
   };
 
@@ -832,10 +912,12 @@ async function renderTakes() {
             <span class="meta-chip">${escapeHtml(t.aspect || '16:9')}</span>
             <span class="meta-chip">${formatBytes(t.size)}</span>
             <span class="meta-chip">${escapeHtml((t.ext || 'webm').toUpperCase())}</span>
+            ${t.srt ? `<span class="meta-chip" style="color:var(--warning)">${escapeHtml(i18n.t('ccBadge'))}</span>` : ''}
             <span class="meta-chip">${formatRelativeDate(t.createdAt, i18n.getLang())}</span>
           </div>
           <div class="take-actions">
             <button class="btn btn-sm btn-primary" data-take-action="download">↓ ${escapeHtml(i18n.t('download'))}</button>
+            ${t.srt ? `<button class="btn btn-sm" data-take-action="download-srt">↓ .srt</button>` : ''}
             <button class="btn btn-sm" data-take-action="share">↗ ${escapeHtml(i18n.t('share'))}</button>
             <button class="btn btn-sm btn-ghost" data-take-action="delete" style="color:var(--danger);margin-left:auto" title="${escapeHtml(i18n.t('delete'))}">🗑</button>
           </div>
@@ -1175,6 +1257,14 @@ function bindEvents() {
   $('st-btn-cam').addEventListener('click', toggleCamera);
   $('st-btn-flip').addEventListener('click', handleFlipCamera);
   $('st-btn-lens-lock').addEventListener('click', toggleLensLock);
+  $('st-btn-cc').addEventListener('click', () => {
+    const next = !prompter.getSettings().subtitleEnabled;
+    persistScriptSetting({ subtitleEnabled: next });
+    if (next && prompter.getSettings().subtitleMode === 'live' && !voiceFollow.isRunning() && voiceFollow.isSupported()) {
+      voiceFollow.setScriptText(prompter.getPlainText());
+      voiceFollow.start(prompter.getSettings().speechLang || 'zh-TW');
+    }
+  });
   $('st-btn-reveal-bar').addEventListener('click', () => {
     state.chromeForceShown = true;
     updateStudioChromeVisibility();
@@ -1239,6 +1329,25 @@ function bindEvents() {
     btn.addEventListener('click', () => persistScriptSetting({ textAlign: btn.dataset.textAlign }));
   });
   $('st-auto-hide-chrome').addEventListener('change', (e) => persistScriptSetting({ autoHideChrome: e.target.checked }));
+  $('st-sub-toggle').addEventListener('change', (e) => persistScriptSetting({ subtitleEnabled: e.target.checked }));
+  document.querySelectorAll('[data-sub-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.subMode;
+      persistScriptSetting({ subtitleMode: mode, subtitleEnabled: true });
+      if (mode === 'live' && !voiceFollow.isRunning() && voiceFollow.isSupported()) {
+        voiceFollow.setScriptText(prompter.getPlainText());
+        voiceFollow.start(prompter.getSettings().speechLang || 'zh-TW');
+      } else if (mode === 'script' && voiceFollow.isRunning()) {
+        voiceFollow.stop();
+      }
+    });
+  });
+  document.querySelectorAll('[data-sub-style]').forEach((btn) => {
+    btn.addEventListener('click', () => persistScriptSetting({ subtitleStyle: btn.dataset.subStyle }));
+  });
+  document.querySelectorAll('[data-sub-size]').forEach((btn) => {
+    btn.addEventListener('click', () => persistScriptSetting({ subtitleSize: btn.dataset.subSize }));
+  });
   $('st-lh').addEventListener('input', (e) => persistScriptSetting({ lineHeight: Number(e.target.value) }));
   $('st-width').addEventListener('input', (e) => persistScriptSetting({ widthPct: Number(e.target.value) }));
   $('st-guide').addEventListener('input', (e) => persistScriptSetting({ guidePosPct: Number(e.target.value) }));
@@ -1298,6 +1407,9 @@ function bindEvents() {
     if (action === 'download') {
       const filename = `${slugifyFilename(take.scriptTitle)}_${new Date(take.createdAt).toISOString().slice(0, 10)}.${take.ext || 'webm'}`;
       downloadBlob(take.blob, filename);
+    } else if (action === 'download-srt' && take.srt) {
+      const filename = `${slugifyFilename(take.scriptTitle)}_${new Date(take.createdAt).toISOString().slice(0, 10)}.srt`;
+      downloadBlob(new Blob([take.srt], { type: 'text/plain;charset=utf-8' }), filename);
     } else if (action === 'share') {
       await shareTake(take);
     } else if (action === 'delete') {

@@ -74,7 +74,7 @@
             <span class="privacy-pill">● <span data-i18n="demoWarningLocal">100% private · No ads · No watermark</span></span>
           </div>
           <div class="page-actions">
-            <button class="btn btn-sm btn-ghost" id="btn-force-update" title="Clear cache & load latest version">↻ v2.5.0</button>
+            <button class="btn btn-sm btn-ghost" id="btn-force-update" title="Clear cache & load latest version">↻ v2.6.0</button>
             <button class="btn" id="btn-import-file">📂 <span data-i18n="importFile">Import File</span></button>
             <button class="btn btn-primary" id="btn-new-script">＋ <span data-i18n="newScript">New Script</span></button>
           </div>
@@ -230,6 +230,7 @@
 
         <div class="group studio-top-right">
           <button class="studio-btn" id="st-btn-lens-lock" data-i18n-title="lensLockHint">🎯 <span data-i18n="lensLock" class="hide-mobile">Lens Lock</span></button>
+          <button class="studio-btn" id="st-btn-cc" data-i18n-title="subtitlesTitle">CC</button>
           <button class="studio-btn" id="st-btn-voice">🎙 <span data-i18n="voiceFollow" class="hide-mobile">Voice Follow</span></button>
           <button class="studio-btn" id="st-btn-mirror-h" title="Mirror Horizontally">↔ <span data-i18n="mirrorH" class="hide-mobile">Mirror H</span></button>
           <button class="studio-btn" id="st-btn-guide">― <span data-i18n="guideToggle" class="hide-mobile">Eye-Line</span></button>
@@ -279,6 +280,11 @@
             <span class="guide-caret right"></span>
           </div>
 
+          <!-- Live Subtitle Preview (mirrors exact style burned into recorded video) -->
+          <div class="live-subtitle-wrap hidden" id="st-live-subtitle-wrap" aria-live="polite">
+            <div class="live-subtitle-pill style-clean size-m" id="st-live-subtitle"></div>
+          </div>
+
           <!-- Countdown overlay -->
           <div class="countdown-overlay hidden" id="countdown-overlay">
             <div class="countdown-number" id="countdown-number">3</div>
@@ -323,6 +329,38 @@
               <input type="checkbox" id="st-auto-hide-chrome" checked />
               <span data-i18n="autoHideBarLabel">Auto-hide top bar while playing</span>
             </label>
+          </div>
+
+          <!-- Broadcast Subtitles (CC) Panel -->
+          <div class="lens-panel subtitle-panel">
+            <div class="lens-panel-head">
+              <strong data-i18n="subtitlesTitle">Video Subtitles (CC)</strong>
+              <input type="checkbox" id="st-sub-toggle" />
+            </div>
+            <p class="lens-panel-hint" data-i18n="subtitlesHint">Recorded videos get subtitles burned in AND a separate .srt file in Takes.</p>
+            <div class="control-group">
+              <div class="control-label"><span data-i18n="subtitlesModeLabel">Sync Mode</span></div>
+              <div class="preset-row">
+                <button class="studio-btn active" data-sub-mode="script" data-i18n="subtitlesModeScript">Script Sync (No Typos)</button>
+                <button class="studio-btn" data-sub-mode="live" data-i18n="subtitlesModeLive">Live Speech (Ad-Lib)</button>
+              </div>
+            </div>
+            <div class="control-group">
+              <div class="control-label"><span data-i18n="subtitlesStyleLabel">Subtitle Style</span></div>
+              <div class="preset-row">
+                <button class="studio-btn active" data-sub-style="clean" data-i18n="subtitlesStyleClean">Broadcast Clean</button>
+                <button class="studio-btn" data-sub-style="outline" data-i18n="subtitlesStyleOutline">Cinema Outline</button>
+                <button class="studio-btn" data-sub-style="accent" data-i18n="subtitlesStyleAccent">Accent Box</button>
+              </div>
+            </div>
+            <div class="control-group">
+              <div class="control-label"><span data-i18n="subtitlesSizeLabel">Subtitle Size</span></div>
+              <div style="display:flex;gap:6px;">
+                <button class="studio-btn" data-sub-size="s" data-i18n="pipSizeS">S</button>
+                <button class="studio-btn active" data-sub-size="m" data-i18n="pipSizeM">M</button>
+                <button class="studio-btn" data-sub-size="l" data-i18n="pipSizeL">L</button>
+              </div>
+            </div>
           </div>
 
           <div class="control-group">
