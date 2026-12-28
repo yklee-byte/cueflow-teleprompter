@@ -676,19 +676,42 @@
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  padding: 0;
 }
-
-.camera-frame.aspect-16-9 video { aspect-ratio: 16 / 9; }
-.camera-frame.aspect-9-16 video { aspect-ratio: 9 / 16; }
-.camera-frame.aspect-1-1 video { aspect-ratio: 1 / 1; }
 
 .camera-video {
   max-width: 100%;
   max-height: 100%;
-  width: 100%;
-  height: 100%;
+  width: auto;
+  height: auto;
   object-fit: contain;
   background: #02040a;
+  border-radius: 6px;
+}
+
+.camera-frame.aspect-16-9 video {
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  height: auto;
+  max-height: 100%;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+
+.camera-frame.aspect-9-16 video {
+  aspect-ratio: 9 / 16;
+  height: 100%;
+  width: auto;
+  max-width: 100%;
+  border: 1px solid rgba(56, 189, 248, 0.36);
+}
+
+.camera-frame.aspect-1-1 video {
+  aspect-ratio: 1 / 1;
+  height: 100%;
+  width: auto;
+  max-width: 100%;
+  max-height: 100%;
+  border: 1px solid rgba(56, 189, 248, 0.36);
 }
 
 .camera-video.fit-cover {
@@ -1221,9 +1244,22 @@
 .take-video-wrap {
   background: #000;
   aspect-ratio: 16 / 9;
+  max-height: 360px;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.take-video-wrap.aspect-9-16 {
+  aspect-ratio: 9 / 16;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.take-video-wrap.aspect-1-1 {
+  aspect-ratio: 1 / 1;
+  margin: 0 auto;
+  width: 100%;
 }
 
 .take-video-wrap video {

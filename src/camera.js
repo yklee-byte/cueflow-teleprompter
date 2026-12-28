@@ -86,6 +86,7 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
   let fitMode = 'contain'; // 'contain' (full face visible) | 'cover' (fill crop)
   let isRecording = false;
   let isActive = false;
+  let usedCanvasStream = false;
   const srtTimeline = createSrtTimeline();
 
   function emitState() {
@@ -337,14 +338,17 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
     };
 
     let targetStream = stream;
+    usedCanvasStream = false;
     try {
       const capturedVideo = canvas.captureStream(30);
       canvasStream = new MediaStream();
       capturedVideo.getVideoTracks().forEach((t) => canvasStream.addTrack(t));
       stream.getAudioTracks().forEach((t) => canvasStream.addTrack(t));
       targetStream = canvasStream;
+      usedCanvasStream = true;
     } catch {
       targetStream = stream;
+      usedCanvasStream = false;
     }
 
     const mimeType = pickRecorderMimeType();
@@ -358,6 +362,7 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
       try {
         recorder = new MediaRecorder(stream);
         targetStream = stream;
+        usedCanvasStream = false;
       } catch {
         return false;
       }
@@ -391,6 +396,8 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
         const ext = mime.includes('mp4') ? 'mp4' : 'webm';
         const durationSec = Math.max(1, Math.round((Date.now() - started) / 1000));
         const srt = srtTimeline.finish(Date.now());
+        const outWidth = usedCanvasStream ? w : (previewVideoEl?.videoWidth || w);
+        const outHeight = usedCanvasStream ? h : (previewVideoEl?.videoHeight || h);
         chunks = [];
         recorder = null;
         isRecording = false;
@@ -399,7 +406,7 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
           canvasStream = null;
         }
         emitState();
-        resolve({ blob, mime, ext, durationSec, aspect, srt });
+        resolve({ blob, mime, ext, durationSec, aspect, width: outWidth, height: outHeight, srt });
       };
       try {
         activeRecorder.stop();

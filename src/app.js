@@ -798,6 +798,8 @@ async function handleStopRecording() {
     size: result.blob.size,
     durationSec: result.durationSec,
     aspect: result.aspect,
+    width: result.width || 0,
+    height: result.height || 0,
     srt: result.srt || '',
     createdAt: Date.now(),
   };
@@ -900,9 +902,11 @@ async function renderTakes() {
   grid.innerHTML = state.takes.map((t) => {
     const url = URL.createObjectURL(t.blob);
     state.objectUrls.push(url);
+    const aspectCls = `aspect-${(t.aspect || '16:9').replace(':', '-')}`;
+    const resChip = t.width && t.height ? `<span class="meta-chip">${t.width}×${t.height}</span>` : '';
     return `
       <article class="take-card" data-id="${escapeHtml(t.id)}">
-        <div class="take-video-wrap">
+        <div class="take-video-wrap ${aspectCls}">
           <video src="${url}" controls preload="metadata" playsinline></video>
         </div>
         <div class="take-body">
@@ -910,6 +914,7 @@ async function renderTakes() {
           <div class="take-meta">
             <span class="meta-chip">${formatDuration(t.durationSec)}</span>
             <span class="meta-chip">${escapeHtml(t.aspect || '16:9')}</span>
+            ${resChip}
             <span class="meta-chip">${formatBytes(t.size)}</span>
             <span class="meta-chip">${escapeHtml((t.ext || 'webm').toUpperCase())}</span>
             ${t.srt ? `<span class="meta-chip" style="color:var(--warning)">${escapeHtml(i18n.t('ccBadge'))}</span>` : ''}
