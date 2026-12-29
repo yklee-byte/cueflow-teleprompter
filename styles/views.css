@@ -1726,10 +1726,15 @@
   }
 }
 
+.studio-view.lens-lock-on .stage-status {
+  top: calc(34px + env(safe-area-inset-top));
+}
+
 @media (max-width: 640px) {
   .studio-topbar {
     padding: calc(6px + env(safe-area-inset-top)) 8px 6px;
-    gap: 6px;
+    column-gap: 4px;
+    row-gap: 6px;
   }
   .studio-top-left {
     order: 1;
@@ -1742,14 +1747,12 @@
     flex-wrap: nowrap;
     gap: 4px;
   }
-  .studio-view.lens-lock-on .stage-status {
-  top: calc(34px + env(safe-area-inset-top));
-}
-
-.studio-top-left .studio-btn,
+  .studio-top-left .studio-btn,
   .studio-top-right .studio-btn {
     padding: 6px 8px;
     min-height: 34px;
+    min-width: 34px;
+    justify-content: center;
   }
   .studio-top-left .cam-label {
     display: none;

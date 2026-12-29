@@ -1510,7 +1510,6 @@ function bindEvents() {
   });
 
   const drawer = $('studio-drawer');
-  $('st-btn-settings').addEventListener('click', () => drawer.classList.toggle('closed'));
   $('st-dock-settings').addEventListener('click', () => drawer.classList.toggle('closed'));
   $('st-drawer-close').addEventListener('click', () => drawer.classList.add('closed'));
 
