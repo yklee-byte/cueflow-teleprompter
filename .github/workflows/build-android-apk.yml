@@ -8,6 +8,9 @@ on:
 permissions:
   contents: write
 
+env:
+  APP_VERSION: "3.0.0"
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -26,6 +29,9 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
+      - name: Install Pillow for adaptive launcher icons
+        run: python3 -m pip install --quiet pillow
+
       - name: Accept Android SDK licenses
         run: |
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -33,10 +39,10 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
 
-      - name: Prepare web assets in www/
+      - name: Prepare web assets in www/ (exclude sw.js for native APK)
         run: |
           mkdir -p /tmp/cueflow-android/www
-          cp index.html manifest.webmanifest sw.js /tmp/cueflow-android/www/
+          cp index.html manifest.webmanifest /tmp/cueflow-android/www/
           cp -r icons styles src vendor /tmp/cueflow-android/www/
 
       - name: Initialize Capacitor Android project
@@ -47,67 +53,95 @@ jobs:
           npx cap init "CueFlow 提詞機" "com.cueflow.teleprompter" --web-dir www
           npx cap add android
 
-      - name: Configure Android permissions, icons, and WebView camera access
+      - name: Configure Android manifest, versioning, icons, and WebView
         working-directory: /tmp/cueflow-android
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           python3 - <<'PY'
-          import os, re, shutil, subprocess
+          import base64
+          import os
+          import re
+          import sys
+          import textwrap
+          import xml.etree.ElementTree as ET
+          from PIL import Image, ImageDraw
 
+          ANDROID_NS = "http://schemas.android.com/apk/res/android"
+          ET.register_namespace("android", ANDROID_NS)
+
+          def a(name):
+              return f"{{{ANDROID_NS}}}{name}"
+
+          # 1. Patch AndroidManifest.xml with ElementTree (no brittle string replace)
           manifest_path = "android/app/src/main/AndroidManifest.xml"
-          with open(manifest_path, "r", encoding="utf-8") as f:
-              xml = f.read()
+          tree = ET.parse(manifest_path)
+          root = tree.getroot()
 
-          perms = [
-              '<uses-permission android:name="android.permission.CAMERA" />',
-              '<uses-permission android:name="android.permission.RECORD_AUDIO" />',
-              '<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />',
-              '<uses-feature android:name="android.hardware.camera" android:required="false" />',
-              '<uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />',
-              '<uses-feature android:name="android.hardware.microphone" android:required="false" />',
-          ]
-          inject = "\n    ".join([p for p in perms if p not in xml])
-          if inject:
-              xml = xml.replace("<application", inject + "\n\n    <application", 1)
-          if 'android:hardwareAccelerated="true"' not in xml:
-              xml = xml.replace("<application", '<application\n        android:hardwareAccelerated="true"', 1)
-          with open(manifest_path, "w", encoding="utf-8") as f:
-              f.write(xml)
+          existing_perms = {
+              el.get(a("name")) for el in root.findall("uses-permission")
+          }
+          for perm in (
+              "android.permission.CAMERA",
+              "android.permission.RECORD_AUDIO",
+              "android.permission.MODIFY_AUDIO_SETTINGS",
+          ):
+              if perm not in existing_perms:
+                  el = ET.Element("uses-permission", {a("name"): perm})
+                  root.insert(0, el)
 
-          # Keep screen awake and request runtime CAMERA + RECORD_AUDIO permissions
-          # (Capacitor 6's built-in BridgeWebChromeClient handles both WebView camera/mic
-          # grants AND native <input type="file"> pickers for importing scripts!)
+          existing_features = {
+              el.get(a("name")) for el in root.findall("uses-feature")
+          }
+          for feat in (
+              "android.hardware.camera",
+              "android.hardware.camera.autofocus",
+              "android.hardware.microphone",
+          ):
+              if feat not in existing_features:
+                  el = ET.Element("uses-feature", {a("name"): feat, a("required"): "false"})
+                  root.insert(0, el)
+
+          # Android 11+ visibility for speech recognition services
+          queries = root.find("queries")
+          if queries is None:
+              queries = ET.Element("queries")
+              root.insert(0, queries)
+          has_speech_intent = any(
+              act.get(a("name")) == "android.speech.RecognitionService"
+              for intent in queries.findall("intent")
+              for act in intent.findall("action")
+          )
+          if not has_speech_intent:
+              intent_el = ET.SubElement(queries, "intent")
+              ET.SubElement(intent_el, "action", {a("name"): "android.speech.RecognitionService"})
+
+          app_el = root.find("application")
+          if app_el is None:
+              raise RuntimeError("Missing <application> element in AndroidManifest.xml")
+          app_el.set(a("hardwareAccelerated"), "true")
+
+          tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
+
+          # 2. Patch MainActivity.java
+          # Keep screen awake; defer CAMERA/RECORD_AUDIO runtime prompts to Capacitor 6's
+          # BridgeWebChromeClient when the user actually taps Camera/Voice.
           main_java = "android/app/src/main/java/com/cueflow/teleprompter/MainActivity.java"
           java_code = '''package com.cueflow.teleprompter;
 
-          import android.Manifest;
-          import android.content.pm.PackageManager;
           import android.os.Bundle;
           import android.view.WindowManager;
-          import androidx.core.app.ActivityCompat;
-          import androidx.core.content.ContextCompat;
           import com.getcapacitor.BridgeActivity;
 
           public class MainActivity extends BridgeActivity {
-              private static final int REQ_MEDIA = 1001;
-
               @Override
               public void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
                   getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-
-                  String[] needed = new String[] {
-                      Manifest.permission.CAMERA,
-                      Manifest.permission.RECORD_AUDIO
-                  };
-                  boolean ask = false;
-                  for (String p : needed) {
-                      if (ContextCompat.checkSelfPermission(this, p) != PackageManager.PERMISSION_GRANTED) {
-                          ask = true;
-                      }
-                  }
-                  if (ask) {
-                      ActivityCompat.requestPermissions(this, needed, REQ_MEDIA);
-                  }
               }
 
               @Override
@@ -115,45 +149,153 @@ jobs:
                   super.onStart();
                   if (getBridge() != null && getBridge().getWebView() != null) {
                       getBridge().getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
-                      getBridge().getWebView().getSettings().setDomStorageEnabled(true);
-                      getBridge().getWebView().getSettings().setJavaScriptEnabled(true);
                   }
               }
           }
           '''
-          import textwrap
           os.makedirs(os.path.dirname(main_java), exist_ok=True)
           with open(main_java, "w", encoding="utf-8") as f:
               f.write(textwrap.dedent(java_code).lstrip())
 
-          # Replace launcher icons with CueFlow icon-512.png across densities
+          # 3. Update versionCode / versionName and optional release signing config
+          gradle_path = "android/app/build.gradle"
+          with open(gradle_path, "r", encoding="utf-8") as f:
+              gradle = f.read()
+
+          run_number = max(1, int(os.environ.get("RUN_NUMBER", "1") or "1"))
+          app_version = os.environ.get("APP_VERSION", "3.0.0").strip() or "3.0.0"
+
+          gradle, vc_count = re.subn(r"versionCode\s+\d+", f"versionCode {run_number}", gradle, count=1)
+          gradle, vn_count = re.subn(r'versionName\s+"[^"]*"', f'versionName "{app_version}"', gradle, count=1)
+          if vc_count != 1 or vn_count != 1:
+              raise RuntimeError(f"Failed to patch versioning in build.gradle (vc={vc_count}, vn={vn_count})")
+
+          ks_b64 = os.environ.get("ANDROID_KEYSTORE_BASE64", "").strip()
+          ks_pass = os.environ.get("ANDROID_KEYSTORE_PASSWORD", "")
+          key_alias = os.environ.get("ANDROID_KEY_ALIAS", "")
+          key_pass = os.environ.get("ANDROID_KEY_PASSWORD", "")
+          use_release = bool(ks_b64 and ks_pass and key_alias and key_pass)
+
+          if use_release:
+              ks_path = "android/app/release-keystore.jks"
+              with open(ks_path, "wb") as f:
+                  f.write(base64.b64decode(ks_b64))
+              signing_block = textwrap.dedent('''\
+                  signingConfigs {
+                      release {
+                          storeFile file("release-keystore.jks")
+                          storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                          keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                          keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+                      }
+                  }
+                  buildTypes {''')
+              if "signingConfigs {" not in gradle:
+                  gradle, n = re.subn(r"\bbuildTypes\s*\{", signing_block, gradle, count=1)
+                  if n != 1:
+                      raise RuntimeError("Could not inject signingConfigs block into build.gradle")
+              gradle, n = re.subn(
+                  r"(buildTypes\s*\{\s*release\s*\{)",
+                  r"\1\n            signingConfig signingConfigs.release",
+                  gradle,
+                  count=1,
+              )
+              if n != 1:
+                  raise RuntimeError("Could not bind signingConfig in release buildType")
+
+          with open(gradle_path, "w", encoding="utf-8") as f:
+              f.write(gradle)
+
+          env_file = os.environ.get("GITHUB_ENV")
+          if env_file:
+              with open(env_file, "a", encoding="utf-8") as f:
+                  f.write(f"USE_RELEASE_SIGNING={'true' if use_release else 'false'}\n")
+
+          # 4. Generate legacy, round, and padded 108dp adaptive launcher foreground icons
           src_icon = "www/icons/icon-512.png"
-          densities = {
+          if not os.path.isfile(src_icon):
+              print(f"ERROR: Missing launcher icon source: {src_icon}", file=sys.stderr)
+              sys.exit(1)
+
+          base = Image.open(src_icon).convert("RGBA")
+          legacy_densities = {
               "mipmap-mdpi": 48,
               "mipmap-hdpi": 72,
               "mipmap-xhdpi": 96,
               "mipmap-xxhdpi": 144,
               "mipmap-xxxhdpi": 192,
           }
-          if shutil.which("convert"):
-              for folder, px in densities.items():
-                  d = os.path.join("android/app/src/main/res", folder)
-                  os.makedirs(d, exist_ok=True)
-                  for name in ("ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"):
-                      subprocess.run(["convert", src_icon, "-resize", f"{px}x{px}", os.path.join(d, name)], check=True)
+          adaptive_densities = {
+              "mipmap-mdpi": 108,
+              "mipmap-hdpi": 162,
+              "mipmap-xhdpi": 216,
+              "mipmap-xxhdpi": 324,
+              "mipmap-xxxhdpi": 432,
+          }
+
+          for folder, px in legacy_densities.items():
+              d = os.path.join("android/app/src/main/res", folder)
+              os.makedirs(d, exist_ok=True)
+              resized = base.resize((px, px), Image.Resampling.LANCZOS)
+              resized.save(os.path.join(d, "ic_launcher.png"))
+
+              mask = Image.new("L", (px, px), 0)
+              draw = ImageDraw.Draw(mask)
+              draw.ellipse((0, 0, px - 1, px - 1), fill=255)
+              round_img = Image.new("RGBA", (px, px), (0, 0, 0, 0))
+              round_img.paste(resized, (0, 0), mask)
+              round_img.save(os.path.join(d, "ic_launcher_round.png"))
+
+          # Fit icon inside the 66% (72dp / 108dp) adaptive icon safe zone
+          for folder, px in adaptive_densities.items():
+              d = os.path.join("android/app/src/main/res", folder)
+              os.makedirs(d, exist_ok=True)
+              fg = Image.new("RGBA", (px, px), (0, 0, 0, 0))
+              safe_px = max(1, round(px * 0.66))
+              inner = base.resize((safe_px, safe_px), Image.Resampling.LANCZOS)
+              offset = (px - safe_px) // 2
+              fg.paste(inner, (offset, offset), inner)
+              fg.save(os.path.join(d, "ic_launcher_foreground.png"))
+
+          # Set adaptive icon background color to match CueFlow theme (#0f172a)
+          bg_xml_path = "android/app/src/main/res/values/ic_launcher_background.xml"
+          os.makedirs(os.path.dirname(bg_xml_path), exist_ok=True)
+          if os.path.isfile(bg_xml_path):
+              bg_tree = ET.parse(bg_xml_path)
+              bg_root = bg_tree.getroot()
+          else:
+              bg_root = ET.Element("resources")
+              bg_tree = ET.ElementTree(bg_root)
+          color_el = bg_root.find("./color[@name='ic_launcher_background']")
+          if color_el is None:
+              color_el = ET.SubElement(bg_root, "color", {"name": "ic_launcher_background"})
+          color_el.text = "#0f172a"
+          bg_tree.write(bg_xml_path, encoding="utf-8", xml_declaration=True)
+          print(f"Configured APK v{app_version} (code {run_number}), release_signing={use_release}")
           PY
 
       - name: Sync Capacitor & Build APK
         working-directory: /tmp/cueflow-android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           npx cap sync android
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          if [ "${USE_RELEASE_SIGNING:-false}" = "true" ]; then
+            ./gradlew assembleRelease --no-daemon
+            echo "APK_PATH=/tmp/cueflow-android/android/app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Release signing secrets not configured — falling back to assembleDebug. Add ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD secrets to enable seamless in-place APK upgrades."
+            ./gradlew assembleDebug --no-daemon
+            echo "APK_PATH=/tmp/cueflow-android/android/app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
+          fi
 
       - name: Copy APK to workspace
         run: |
-          cp /tmp/cueflow-android/android/app/build/outputs/apk/debug/app-debug.apk CueFlow-Android.apk
+          cp "$APK_PATH" CueFlow-Android.apk
           ls -lh CueFlow-Android.apk
 
       - name: Upload APK as workflow artifact
@@ -166,7 +308,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: "CueFlow 提詞機 — Android APK"
+          name: "CueFlow 提詞機 v${{ env.APP_VERSION }} — Android APK"
           body: |
             Download **CueFlow-Android.apk** on your Android phone and tap it to install directly.
             (Android may ask once to allow installing from your browser/Files app — that is normal for direct APK installs outside Google Play.)

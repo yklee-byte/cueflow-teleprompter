@@ -1,8 +1,12 @@
 const DB_NAME = 'cueflow-db';
 const DB_VERSION = 1;
 
+let dbPromise = null;
+
 function openDB() {
-  return new Promise((resolve, reject) => {
+  if (dbPromise) return dbPromise;
+
+  dbPromise = new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = (e) => {
       const db = e.target.result;
@@ -19,44 +23,55 @@ function openDB() {
         db.createObjectStore('prefs', { keyPath: 'key' });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onblocked = () => {
+      console.warn('CueFlow IndexedDB upgrade blocked by another open tab.');
+    };
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      db.onclose = () => {
+        dbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      dbPromise = null;
+      reject(req.error);
+    };
   });
+
+  return dbPromise;
 }
 
 function txPromise(storeName, mode, fn) {
   return openDB().then((db) => new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, mode);
     const store = tx.objectStore(storeName);
-    const result = fn(store);
-    tx.oncomplete = () => resolve(result?._result ?? result?.result ?? result);
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error);
+    let reqResult;
+    const req = fn(store);
+    if (req && typeof req === 'object' && 'onsuccess' in req) {
+      req.onsuccess = () => { reqResult = req.result; };
+      req.onerror = () => { /* tx.onerror handles rejection */ };
+    } else {
+      reqResult = req;
+    }
+    tx.oncomplete = () => resolve(reqResult);
+    tx.onerror = () => reject(tx.error || req?.error);
+    tx.onabort = () => reject(tx.error || req?.error || new Error('Transaction aborted'));
   }));
 }
 
 export async function getAllScripts() {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('scripts', 'readonly');
-    const req = tx.objectStore('scripts').getAll();
-    req.onsuccess = () => {
-      const list = req.result || [];
-      list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-      resolve(list);
-    };
-    req.onerror = () => reject(req.error);
-  });
+  const list = (await txPromise('scripts', 'readonly', (store) => store.getAll())) || [];
+  list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  return list;
 }
 
 export async function getScript(id) {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('scripts', 'readonly');
-    const req = tx.objectStore('scripts').get(id);
-    req.onsuccess = () => resolve(req.result || null);
-    req.onerror = () => reject(req.error);
-  });
+  return (await txPromise('scripts', 'readonly', (store) => store.get(id))) || null;
 }
 
 export async function saveScript(script) {
@@ -68,17 +83,9 @@ export async function deleteScript(id) {
 }
 
 export async function getAllTakes() {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('takes', 'readonly');
-    const req = tx.objectStore('takes').getAll();
-    req.onsuccess = () => {
-      const list = req.result || [];
-      list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-      resolve(list);
-    };
-    req.onerror = () => reject(req.error);
-  });
+  const list = (await txPromise('takes', 'readonly', (store) => store.getAll())) || [];
+  list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  return list;
 }
 
 export async function saveTake(take) {
@@ -94,13 +101,12 @@ export async function clearAllTakes() {
 }
 
 export async function getPref(key, fallback = null) {
-  const db = await openDB();
-  return new Promise((resolve) => {
-    const tx = db.transaction('prefs', 'readonly');
-    const req = tx.objectStore('prefs').get(key);
-    req.onsuccess = () => resolve(req.result ? req.result.value : fallback);
-    req.onerror = () => resolve(fallback);
-  });
+  try {
+    const rec = await txPromise('prefs', 'readonly', (store) => store.get(key));
+    return rec ? rec.value : fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 export async function setPref(key, value) {
@@ -117,4 +123,15 @@ export async function estimateStorageUsage() {
     }
   }
   return { usage: 0, quota: 0 };
+}
+
+export async function requestPersistentStorage() {
+  if (navigator.storage && typeof navigator.storage.persist === 'function') {
+    try {
+      return await navigator.storage.persist();
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }

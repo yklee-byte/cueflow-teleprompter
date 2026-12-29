@@ -26,6 +26,7 @@ import {
   getPref,
   setPref,
   estimateStorageUsage,
+  requestPersistentStorage,
 } from './db.js';
 import { buildStarterScripts } from './sampleScripts.js';
 import { importScriptFile, exportScript } from './fileParser.js';
@@ -55,9 +56,51 @@ const state = {
   liveSpokenText: '',
   liveSpokenTimer: 0,
   isStoppingRecord: false,
+  isSwitchingView: false,
+  isStartingCamera: false,
+  voiceFollowWanted: false,
+  saveSettingsTimer: 0,
   previewTake: null,
   previewTakeUrl: null,
+  prevBeforeLensLock: null,
 };
+
+function safeDateTag(ts) {
+  const d = new Date(ts || Date.now());
+  if (Number.isNaN(d.getTime())) return 'date';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function trimTranscriptPreview(text = '') {
+  const clean = String(text || '').trim();
+  if (!clean) return '';
+  const hasCJK = /[\u3400-\u9fff]/.test(clean);
+  const maxLen = hasCJK ? 26 : 56;
+  if (clean.length <= maxLen) return clean;
+  const tail = clean.slice(-maxLen);
+  if (hasCJK) return tail;
+  const spaceIdx = tail.indexOf(' ');
+  return spaceIdx > 0 && spaceIdx < 16 ? tail.slice(spaceIdx + 1) : tail;
+}
+
+function setMoreMenuOpen(open) {
+  const menu = $('st-more-menu');
+  const btn = $('st-btn-more');
+  if (!menu || !btn) return;
+  menu.classList.toggle('open', Boolean(open));
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+function setDrawerOpen(open) {
+  const drawer = $('studio-drawer');
+  const backdrop = $('st-drawer-backdrop');
+  if (!drawer) return;
+  drawer.classList.toggle('closed', !open);
+  if (backdrop) backdrop.classList.toggle('hidden', !open);
+}
 
 const LENS_PRESETS = {
   laptop: { guidePosPct: 13, lensMaxWidthPx: 390, fontSize: 34, lineHeight: 1.48, textAlign: 'center', dimOpacity: 0.56 },
@@ -143,9 +186,12 @@ function applyTranslations() {
   document.querySelectorAll('[data-i18n-title]').forEach((el) => {
     el.setAttribute('title', i18n.t(el.dataset.i18nTitle));
   });
+  document.querySelectorAll('[data-i18n-aria-label]').forEach((el) => {
+    el.setAttribute('aria-label', i18n.t(el.dataset.i18nAriaLabel));
+  });
   document.title = i18n.getLang() === 'zh-TW' ? 'CueFlow 提詞機' : 'CueFlow — Teleprompter';
   renderLibrary();
-  renderTakes();
+  if (state.view === 'takes') renderTakes();
   editor.updateStats();
   syncStudioButtons();
 }
@@ -208,16 +254,22 @@ const pip = createPipController({
 
 const voiceFollow = createVoiceFollow({
   onProgress: (ratio) => {
-    prompter.glideToVoiceRatio(ratio);
+    // Only auto-scroll if user explicitly turned on Voice Scroll (not merely Live Speech subtitles!)
+    if (state.voiceFollowWanted) {
+      prompter.glideToVoiceRatio(ratio);
+    }
   },
   onTranscript: (text) => {
-    // Keep the most recent concise spoken phrase for Live Speech subtitle mode
-    const clean = text.trim();
-    const maxLen = /[\u3400-\u9fff]/.test(clean) ? 28 : 68;
-    state.liveSpokenText = clean.length > maxLen ? clean.slice(-maxLen) : clean;
+    const snippet = trimTranscriptPreview(text);
+    const liveSpan = $('st-voice-transcript');
+    if (liveSpan) liveSpan.textContent = snippet ? `「${snippet}」` : '';
+
+    // Feed Live Speech subtitle mode when enabled
+    state.liveSpokenText = snippet;
     clearTimeout(state.liveSpokenTimer);
     state.liveSpokenTimer = setTimeout(() => {
       state.liveSpokenText = '';
+      if ($('st-voice-transcript')) $('st-voice-transcript').textContent = '';
       renderLiveSubtitle();
     }, 3200);
     renderLiveSubtitle();
@@ -227,6 +279,9 @@ const voiceFollow = createVoiceFollow({
     const lbl = $('st-voice-label');
     if (status === 'off') {
       pill.classList.add('hidden');
+      state.liveSpokenText = '';
+      if ($('st-voice-transcript')) $('st-voice-transcript').textContent = '';
+      renderLiveSubtitle();
     } else {
       pill.classList.remove('hidden');
       lbl.textContent = status === 'matched' ? i18n.t('voiceMatched') : i18n.t('voiceListening');
@@ -234,12 +289,15 @@ const voiceFollow = createVoiceFollow({
     syncStudioButtons();
   },
   onError: (err) => {
-    if (err === 'unsupported') {
-      showToast(i18n.t('voiceUnsupported'), 'error');
-    } else {
-      showToast(i18n.t('cameraError'), 'error');
-    }
+    state.voiceFollowWanted = false;
+    if (err === 'unsupported') showToast(i18n.t('voiceUnsupported'), 'error');
+    else if (err === 'network') showToast(i18n.t('voiceErrNetwork'), 'error');
+    else if (err === 'audio-capture' || err === 'not-allowed' || err === 'service-not-allowed') showToast(i18n.t('voiceErrMic'), 'error');
+    else if (err === 'language-not-supported') showToast(i18n.t('voiceErrLang'), 'error');
+    else showToast(i18n.t('voiceErrGeneric'), 'error');
+    if (!prompter.getIsPlaying() && !camera.getState().isRecording) releaseWakeLock();
     syncStudioButtons();
+    updateStudioChromeVisibility();
   },
 });
 
@@ -304,6 +362,9 @@ const prompter = createPrompterEngine({
   maskTopEl: $('guide-mask-top'),
   maskBottomEl: $('guide-mask-bottom'),
   progressInputEl: $('st-progress'),
+  onScrub: (ratio) => {
+    voiceFollow.resetCursor(ratio);
+  },
   onTick: ({ ratio, elapsedSec, remainingSec, isPlaying, settings, html }) => {
     $('st-time-elapsed').textContent = formatDuration(elapsedSec);
     $('st-time-remaining').textContent = `−${formatDuration(remainingSec)}`;
@@ -327,6 +388,7 @@ const prompter = createPrompterEngine({
     btn.classList.toggle('playing', playing);
     btn.innerHTML = playing ? `⏸ <span>${escapeHtml(i18n.t('pause'))}</span>` : `▶ <span>${escapeHtml(i18n.t('play'))}</span>`;
     if (playing && voiceFollow.isRunning() && !(prompter.getSettings().subtitleEnabled && prompter.getSettings().subtitleMode === 'live')) {
+      state.voiceFollowWanted = false;
       voiceFollow.stop();
     }
     if (playing || camera.getState().isRecording || voiceFollow.isRunning()) {
@@ -358,65 +420,81 @@ const prompter = createPrompterEngine({
 
 // ========== NAVIGATION ==========
 async function switchView(nextView) {
-  if (state.view === 'editor' && nextView !== 'editor') {
-    await editor.flushSave();
-  }
-  if (state.view === 'studio' && nextView !== 'studio') {
-    prompter.stop();
-    voiceFollow.stop();
-    pip.close();
-    releaseWakeLock();
-    state.chromeForceShown = false;
-    try {
-      if (camera.getState().isRecording) {
-        await handleStopRecording({ skipPreview: true });
+  if (state.isSwitchingView) return;
+  state.isSwitchingView = true;
+  try {
+    setMoreMenuOpen(false);
+    setDrawerOpen(false);
+
+    if (state.view === 'editor' && nextView !== 'editor') {
+      await editor.flushSave();
+    }
+    if (state.view === 'studio' && nextView !== 'studio') {
+      prompter.stop();
+      state.voiceFollowWanted = false;
+      voiceFollow.stop();
+      pip.close();
+      releaseWakeLock();
+      state.chromeForceShown = false;
+      try {
+        if (camera.getState().isRecording) {
+          await handleStopRecording({ skipPreview: true });
+        }
+      } catch (err) {
+        console.error('Stop recording during navigation failed:', err);
       }
-    } catch (err) {
-      console.error('Stop recording during navigation failed:', err);
+      await camera.stop();
     }
-    camera.stop();
-  }
-
-  state.view = nextView;
-  document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
-  $(`view-${nextView}`).classList.add('active');
-  document.querySelectorAll('.nav-tab').forEach((b) => {
-    b.classList.toggle('active', b.dataset.nav === nextView);
-  });
-
-  // Hide global topbar inside Studio for maximum distraction-free reading
-  $('main-topbar').classList.toggle('hidden', nextView === 'studio');
-
-  if (nextView === 'library') {
-    renderLibrary();
-  } else if (nextView === 'editor') {
-    const active = getActiveScript();
-    if (!active) {
-      await createNewScript();
-      return;
+    if (state.view === 'takes' && nextView !== 'takes') {
+      // Free video object URLs when leaving Takes view
+      state.objectUrls.forEach((u) => URL.revokeObjectURL(u));
+      state.objectUrls = [];
     }
-    state.activeScriptId = active.id;
-    editor.load(active);
-    syncEditorSettingsUI(active.settings);
-  } else if (nextView === 'studio') {
-    const active = getActiveScript();
-    if (!active) {
-      await createNewScript();
-      return;
+
+    state.view = nextView;
+    document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
+    $(`view-${nextView}`).classList.add('active');
+    document.querySelectorAll('.nav-tab').forEach((b) => {
+      b.classList.toggle('active', b.dataset.nav === nextView);
+    });
+
+    $('main-topbar').classList.toggle('hidden', nextView === 'studio');
+
+    if (nextView === 'library') {
+      renderLibrary();
+    } else if (nextView === 'editor') {
+      const active = getActiveScript();
+      if (!active) {
+        state.isSwitchingView = false;
+        await createNewScript();
+        return;
+      }
+      state.activeScriptId = active.id;
+      editor.load(active);
+      syncEditorSettingsUI(active.settings);
+    } else if (nextView === 'studio') {
+      const active = getActiveScript();
+      if (!active) {
+        state.isSwitchingView = false;
+        await createNewScript();
+        return;
+      }
+      state.activeScriptId = active.id;
+      $('st-script-title').textContent = active.title;
+      prompter.loadScript(active);
+      state.subtitleChunks = splitScriptIntoSubtitleChunks(extractSpokenTextFromHtml(active.contentHtml));
+      state.liveSpokenText = '';
+      voiceFollow.setScriptText(prompter.getPlainText());
+      syncStudioSettingsUI(prompter.getSettings());
+      setStudioLayout(state.studioLayout);
+      updateStudioChromeVisibility();
+      renderLiveSubtitle();
+      setTimeout(() => prompter.refreshLayout(), 60);
+    } else if (nextView === 'takes') {
+      await renderTakes();
     }
-    state.activeScriptId = active.id;
-    $('st-script-title').textContent = active.title;
-    prompter.loadScript(active);
-    state.subtitleChunks = splitScriptIntoSubtitleChunks(extractSpokenTextFromHtml(active.contentHtml));
-    state.liveSpokenText = '';
-    voiceFollow.setScriptText(prompter.getPlainText());
-    syncStudioSettingsUI(prompter.getSettings());
-    setStudioLayout(state.studioLayout);
-    updateStudioChromeVisibility();
-    renderLiveSubtitle();
-    setTimeout(() => prompter.refreshLayout(), 60);
-  } else if (nextView === 'takes') {
-    await renderTakes();
+  } finally {
+    state.isSwitchingView = false;
   }
 }
 
@@ -582,9 +660,12 @@ function syncStudioSettingsUI(settings) {
   $('studio-stage').style.setProperty('--split-ratio', `${splitRatio}%`);
 
   const savedAspect = ['16:9', '9:16', '1:1'].includes(s.aspect) ? s.aspect : '16:9';
-  camera.setAspect(savedAspect);
+  if (camera.getState().aspect !== savedAspect) camera.setAspect(savedAspect);
   const fit = s.cameraFit === 'contain' ? 'contain' : 'cover';
-  camera.setFitMode(fit);
+  if (camera.getState().fitMode !== fit) camera.setFitMode(fit);
+  const mirrorRec = Boolean(s.mirrorRecord);
+  if (camera.getState().mirrorRecord !== mirrorRec) camera.setMirrorRecord(mirrorRec);
+  if ($('st-mirror-record')) $('st-mirror-record').checked = mirrorRec;
   document.querySelectorAll('[data-cam-fit]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.camFit === fit);
   });
@@ -627,27 +708,46 @@ function syncStudioButtons() {
   const s = prompter.getSettings();
   const camState = camera.getState();
 
+  const setPressed = (id, on) => {
+    const el = $(id);
+    if (el) el.setAttribute('aria-pressed', on ? 'true' : 'false');
+  };
+
   $('st-btn-lens-lock').classList.toggle('lens-active', Boolean(s.lensLock));
+  setPressed('st-btn-lens-lock', s.lensLock);
   $('st-btn-cc').classList.toggle('cc-active', Boolean(s.subtitleEnabled));
+  setPressed('st-btn-cc', s.subtitleEnabled);
   $('st-btn-mirror-h').classList.toggle('active', Boolean(s.mirrorH));
+  setPressed('st-btn-mirror-h', s.mirrorH);
   $('st-btn-mirror-v').classList.toggle('active', Boolean(s.mirrorV));
+  setPressed('st-btn-mirror-v', s.mirrorV);
   $('st-btn-guide').classList.toggle('active', Boolean(s.showGuide));
+  setPressed('st-btn-guide', s.showGuide);
   $('st-btn-pip').classList.toggle('active', pip.isOpen());
+  setPressed('st-btn-pip', pip.isOpen());
 
   const camBtn = $('st-btn-cam');
   camBtn.classList.toggle('active', camState.isActive);
+  setPressed('st-btn-cam', camState.isActive);
   camBtn.innerHTML = camState.isActive
-    ? `📷 <span class="cam-label">${escapeHtml(i18n.t('cameraOff'))}</span>`
-    : `📷 <span class="cam-label">${escapeHtml(i18n.t('cameraOn'))}</span>`;
+    ? `📷 <span class="cam-label lbl-full">${escapeHtml(i18n.t('cameraOff'))}</span><span class="cam-label lbl-short">${escapeHtml(i18n.t('camShort'))}</span>`
+    : `📷 <span class="cam-label lbl-full">${escapeHtml(i18n.t('cameraOn'))}</span><span class="cam-label lbl-short">${escapeHtml(i18n.t('camShort'))}</span>`;
 
   $('st-btn-flip').classList.toggle('hidden', !camState.isActive);
+  $('st-btn-flip').disabled = camState.isRecording;
+  $('st-cam-select').disabled = camState.isRecording;
+  $('st-mic-select').disabled = camState.isRecording;
+  if ($('st-mirror-preview')) $('st-mirror-preview').checked = Boolean(camState.mirrorPreview);
+  if ($('st-mirror-record')) $('st-mirror-record').checked = Boolean(camState.mirrorRecord);
   $('st-pill-cam-hidden').classList.toggle('hidden', !(camState.isActive && state.studioLayout === 'text'));
 
   const voiceBtn = $('st-btn-voice');
-  voiceBtn.classList.toggle('voice-live', voiceFollow.isRunning());
-  voiceBtn.innerHTML = voiceFollow.isRunning()
-    ? `🎙 <span class="hide-mobile">${escapeHtml(i18n.t('voiceListening'))}</span>`
-    : `🎙 <span class="hide-mobile">${escapeHtml(i18n.t('voiceFollow'))}</span>`;
+  const voiceActive = voiceFollow.isRunning() && state.voiceFollowWanted;
+  voiceBtn.classList.toggle('voice-live', voiceActive);
+  setPressed('st-btn-voice', voiceActive);
+  voiceBtn.innerHTML = voiceActive
+    ? `🎙 <span class="lbl-full">${escapeHtml(i18n.t('voiceListening'))}</span><span class="lbl-short">${escapeHtml(i18n.t('voiceShort'))}</span>`
+    : `🎙 <span class="lbl-full">${escapeHtml(i18n.t('voiceFollow'))}</span><span class="lbl-short">${escapeHtml(i18n.t('voiceShort'))}</span>`;
 
   const recBtn = $('st-btn-record');
   recBtn.classList.toggle('recording', camState.isRecording);
@@ -669,14 +769,17 @@ function syncStudioButtons() {
     : `▶ <span>${escapeHtml(i18n.t('play'))}</span>`;
 }
 
-async function persistScriptSetting(partial) {
+function persistScriptSetting(partial) {
   prompter.updateSettings(partial);
   syncStudioSettingsUI(prompter.getSettings());
   const active = getActiveScript();
   if (active) {
     active.settings = { ...active.settings, ...partial };
     active.updatedAt = Date.now();
-    await saveScript(active);
+    clearTimeout(state.saveSettingsTimer);
+    state.saveSettingsTimer = setTimeout(() => {
+      saveScript(active).catch((err) => console.error('Failed to save settings:', err));
+    }, 220);
   }
 }
 
@@ -757,26 +860,32 @@ async function handleFlipCamera() {
 }
 
 async function handleToggleRecording() {
+  if (state.isStartingCamera || state.isStoppingRecord) return;
   if (camera.getState().isRecording) {
     await handleStopRecording();
     return;
   }
   if (!camera.getState().isActive) {
-    showToast(i18n.t('audioOnlyNote'), 'info');
+    state.isStartingCamera = true;
     try {
       const devices = await camera.start();
       await populateCameraDevices(devices);
-      if (state.studioLayout === 'text') setStudioLayout('overlay');
     } catch (err) {
       showToast(formatCameraErrorMessage(err), 'error');
       return;
+    } finally {
+      state.isStartingCamera = false;
     }
   }
 
   const started = camera.startRecording();
-  if (!started) return;
+  if (!started) {
+    showToast(i18n.t('cameraError'), 'error');
+    return;
+  }
 
-  // If Live Speech subtitle mode is enabled and mic recognizer isn't already running, start it!
+  // Only start SpeechRecognition for Live Speech subtitles if Voice Scroll isn't already running
+  // (onProgress is gated by state.voiceFollowWanted so it won't hijack manual scroll!).
   const subSettings = prompter.getSettings();
   if (subSettings.subtitleEnabled && subSettings.subtitleMode === 'live' && !voiceFollow.isRunning() && voiceFollow.isSupported()) {
     voiceFollow.setScriptText(prompter.getPlainText());
@@ -788,7 +897,6 @@ async function handleToggleRecording() {
     $('st-rec-timer').textContent = formatDuration(camera.getState().elapsedSec);
   }, 250);
 
-  // Start scrolling automatically with countdown if at top
   if (!prompter.getIsPlaying() && prompter.getProgressRatio() < 0.03) {
     prompter.startWithCountdown();
   }
@@ -827,6 +935,7 @@ async function handleStopRecording({ skipPreview = false } = {}) {
 
     try {
       await saveTake(take);
+      requestPersistentStorage();
       state.takes.unshift(take);
       updateTakesBadge();
     } catch (saveErr) {
@@ -872,7 +981,7 @@ function openTakePreviewModal(take) {
     ${take.srt ? `<span class="meta-chip" style="color:var(--warning)">${escapeHtml(i18n.t('ccBadge'))}</span>` : ''}
   `;
   $('tp-btn-srt').classList.toggle('hidden', !take.srt);
-  $('tp-btn-share').classList.toggle('hidden', !canShareVideoFiles());
+  $('tp-btn-share').classList.toggle('hidden', !canShareVideoFiles(take.mime));
   attachSeekbarFix(video);
   $('take-preview-modal').classList.remove('hidden');
 }
@@ -897,7 +1006,14 @@ function closeTakePreviewModal() {
 function toggleLensLock() {
   const cur = prompter.getSettings();
   if (!cur.lensLock) {
-    // Auto-select sensible preset based on screen orientation/width
+    // Remember user's previous layout values so turning off Gaze Helper restores them!
+    state.prevBeforeLensLock = {
+      guidePosPct: cur.guidePosPct,
+      textAlign: cur.textAlign,
+      fontSize: cur.fontSize,
+      lineHeight: cur.lineHeight,
+      dimOpacity: cur.dimOpacity,
+    };
     const isPhonePortrait = window.innerWidth <= 640 && window.innerHeight > window.innerWidth;
     const presetKey = isPhonePortrait ? 'phone' : (cur.lensPreset && LENS_PRESETS[cur.lensPreset] ? cur.lensPreset : 'laptop');
     const preset = LENS_PRESETS[presetKey];
@@ -911,10 +1027,14 @@ function toggleLensLock() {
     showToast(i18n.t('lensLockHint'), 'info');
   } else {
     state.chromeForceShown = false;
+    const prev = state.prevBeforeLensLock || { guidePosPct: 38, textAlign: 'left' };
     persistScriptSetting({
       lensLock: false,
-      guidePosPct: 38,
-      textAlign: 'left',
+      guidePosPct: prev.guidePosPct ?? 38,
+      textAlign: prev.textAlign ?? 'left',
+      ...(prev.fontSize ? { fontSize: prev.fontSize } : {}),
+      ...(prev.lineHeight ? { lineHeight: prev.lineHeight } : {}),
+      ...(prev.dimOpacity !== undefined ? { dimOpacity: prev.dimOpacity } : {}),
     });
   }
 }
@@ -931,7 +1051,8 @@ function applyLensPreset(presetKey) {
 }
 
 function toggleVoiceFollow() {
-  if (voiceFollow.isRunning()) {
+  if (state.voiceFollowWanted && voiceFollow.isRunning()) {
+    state.voiceFollowWanted = false;
     voiceFollow.stop();
     if (!prompter.getIsPlaying() && !camera.getState().isRecording) releaseWakeLock();
     updateStudioChromeVisibility();
@@ -944,8 +1065,14 @@ function toggleVoiceFollow() {
   prompter.pause();
   voiceFollow.setScriptText(prompter.getPlainText());
   voiceFollow.resetCursor(prompter.getProgressRatio());
-  voiceFollow.start(prompter.getSettings().speechLang || 'zh-TW');
-  acquireWakeLock();
+  state.voiceFollowWanted = true;
+  const started = voiceFollow.start(prompter.getSettings().speechLang || 'zh-TW');
+  if (started) {
+    acquireWakeLock();
+    showToast(i18n.t('voiceStartHint'), 'info');
+  } else {
+    state.voiceFollowWanted = false;
+  }
   updateStudioChromeVisibility();
 }
 
@@ -1065,76 +1192,85 @@ function getCapacitorPlugins() {
   return null;
 }
 
-function canShareVideoFiles() {
+function canShareVideoFiles(sampleMime = '') {
   if (getCapacitorPlugins()) return true;
   if (typeof navigator.canShare !== 'function' || typeof navigator.share !== 'function') {
     return false;
   }
-  try {
-    const testFile = new File(['x'], 'cueflow.webm', { type: 'video/webm' });
-    return Boolean(navigator.canShare({ files: [testFile] }));
-  } catch {
-    return false;
+  const mimesToCheck = sampleMime ? [sampleMime] : ['video/mp4', 'video/webm'];
+  for (const m of mimesToCheck) {
+    try {
+      const ext = m.includes('mp4') ? 'mp4' : 'webm';
+      const testFile = new File(['x'], `cueflow.${ext}`, { type: m });
+      if (navigator.canShare({ files: [testFile] })) return true;
+    } catch {
+      // try next mime
+    }
   }
+  return false;
 }
 
-function blobToBase64(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const str = String(reader.result || '');
-      const idx = str.indexOf(',');
-      resolve(idx !== -1 ? str.slice(idx + 1) : str);
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
-  });
+async function writeBlobChunkedToCache(Filesystem, blob, filename) {
+  const CHUNK_SIZE = 192 * 1024; // divisible by 3 so base64 chunks join cleanly
+  const toB64 = (buf) => {
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(bin);
+  };
+  let offset = 0;
+  let first = true;
+  while (offset < blob.size) {
+    const slice = blob.slice(offset, Math.min(blob.size, offset + CHUNK_SIZE));
+    const b64 = toB64(await slice.arrayBuffer());
+    if (first) {
+      await Filesystem.writeFile({ path: filename, data: b64, directory: 'CACHE' });
+      first = false;
+    } else {
+      await Filesystem.appendFile({ path: filename, data: b64, directory: 'CACHE' });
+    }
+    offset += CHUNK_SIZE;
+  }
+  const { uri } = await Filesystem.getUri({ path: filename, directory: 'CACHE' });
+  return uri;
 }
 
 async function shareTake(take) {
-  const filename = `${slugifyFilename(take.scriptTitle)}_${new Date(take.createdAt).toISOString().slice(0, 10)}.${take.ext || 'webm'}`;
+  const filename = `${slugifyFilename(take.scriptTitle)}_${safeDateTag(take.createdAt)}.${take.ext || 'webm'}`;
 
-  // Native Android APK share sheet (LINE, WhatsApp, Gmail, Google Drive, etc.)
   const capPlugins = getCapacitorPlugins();
   if (capPlugins) {
     try {
-      const base64 = await blobToBase64(take.blob);
-      const written = await capPlugins.Filesystem.writeFile({
-        path: filename,
-        data: base64,
-        directory: 'CACHE',
-      });
+      const uri = await writeBlobChunkedToCache(capPlugins.Filesystem, take.blob, filename);
       await capPlugins.Share.share({
         title: take.scriptTitle,
-        files: [written.uri],
+        files: [uri],
       });
       return;
     } catch (err) {
       const msg = String(err?.message || err || '').toLowerCase();
       if (msg.includes('cancel')) return;
       console.error('Native share failed:', err);
-      downloadBlob(take.blob, filename);
-      showToast(i18n.t('shareNotSupported'), 'info');
+      const dl = await downloadBlob(take.blob, filename);
+      showToast(dl?.native ? i18n.t('savedToPhone') : i18n.t('shareNotSupported'), 'info');
       return;
     }
   }
 
-  // Mobile browser Web Share API (Chrome Android / Safari iOS)
   const file = new File([take.blob], filename, { type: take.mime || take.blob.type });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
-      await navigator.share({
-        title: take.scriptTitle,
-        files: [file],
-      });
+      await navigator.share({ title: take.scriptTitle, files: [file] });
       return;
     } catch (err) {
       if (err?.name === 'AbortError') return;
     }
   }
 
-  downloadBlob(take.blob, filename);
-  showToast(i18n.t('shareNotSupported'), 'info');
+  const dl = await downloadBlob(take.blob, filename);
+  showToast(dl?.native ? i18n.t('savedToPhone') : i18n.t('shareNotSupported'), 'info');
 }
 
 // ========== MODAL ==========
@@ -1189,10 +1325,14 @@ function renderShareQr(urlStr) {
   }
 
   if (typeof window.qrcode === 'function') {
-    const qr = window.qrcode(0, 'M');
-    qr.addData(val);
-    qr.make();
-    box.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+    try {
+      const qr = window.qrcode(0, 'M');
+      qr.addData(val);
+      qr.make();
+      box.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+    } catch {
+      box.innerHTML = '<span style="color:#0f172a;font-size:12px">URL too long for QR</span>';
+    }
   } else {
     box.innerHTML = '<span style="color:#0f172a;font-size:12px">QR unavailable</span>';
   }
@@ -1256,17 +1396,19 @@ function bindEvents() {
   $('take-preview-modal').addEventListener('click', (e) => {
     if (e.target === $('take-preview-modal')) closeTakePreviewModal();
   });
-  $('tp-btn-download').addEventListener('click', () => {
+  $('tp-btn-download').addEventListener('click', async () => {
     const t = state.previewTake;
     if (!t) return;
-    const filename = `${slugifyFilename(t.scriptTitle)}_${new Date(t.createdAt).toISOString().slice(0, 10)}.${t.ext || 'webm'}`;
-    downloadBlob(t.blob, filename);
+    const filename = `${slugifyFilename(t.scriptTitle)}_${safeDateTag(t.createdAt)}.${t.ext || 'webm'}`;
+    const res = await downloadBlob(t.blob, filename);
+    if (res?.native) showToast(i18n.t('savedToPhone'), 'success');
   });
-  $('tp-btn-srt').addEventListener('click', () => {
+  $('tp-btn-srt').addEventListener('click', async () => {
     const t = state.previewTake;
     if (!t || !t.srt) return;
-    const filename = `${slugifyFilename(t.scriptTitle)}_${new Date(t.createdAt).toISOString().slice(0, 10)}.srt`;
-    downloadBlob(new Blob([t.srt], { type: 'text/plain;charset=utf-8' }), filename);
+    const filename = `${slugifyFilename(t.scriptTitle)}_${safeDateTag(t.createdAt)}.srt`;
+    const res = await downloadBlob(new Blob([t.srt], { type: 'text/plain;charset=utf-8' }), filename);
+    if (res?.native) showToast(i18n.t('savedToPhone'), 'success');
   });
   $('tp-btn-share').addEventListener('click', async () => {
     if (state.previewTake) await shareTake(state.previewTake);
@@ -1301,7 +1443,14 @@ function bindEvents() {
     }
   });
 
-  // One-tap cache clear & update button (for phones/browsers holding old SW cache)
+  // Prevent disabled APK link from opening blank tab
+  $('btn-download-apk').addEventListener('click', (e) => {
+    if ($('btn-download-apk').classList.contains('is-disabled')) {
+      e.preventDefault();
+    }
+  });
+
+  // One-tap cache clear & update button
   $('btn-force-update').addEventListener('click', async () => {
     try {
       if ('caches' in window) {
@@ -1310,7 +1459,7 @@ function bindEvents() {
       }
       if ('serviceWorker' in navigator) {
         const regs = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(regs.map((r) => r.update()));
+        await Promise.all(regs.map((r) => r.unregister()));
       }
     } catch {
       // ignore
@@ -1412,9 +1561,13 @@ function bindEvents() {
       await editor.flushSave();
       const active = getActiveScript();
       if (!active) return;
-      exportScript(active, item.dataset.export);
+      const ok = exportScript(active, item.dataset.export);
       exportDd.classList.remove('open');
-      showToast(i18n.t('exportedOk'), 'success');
+      if (ok === false) {
+        showToast(i18n.t('pdfPopupBlocked'), 'info');
+      } else {
+        showToast(i18n.t('exportedOk'), 'success');
+      }
     });
   });
 
@@ -1509,9 +1662,25 @@ function bindEvents() {
     syncStudioButtons();
   });
 
+  // Studio More menu popover (mobile <= 640px)
+  $('st-btn-more').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isOpen = $('st-more-menu').classList.contains('open');
+    setMoreMenuOpen(!isOpen);
+  });
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest?.('.more-menu-wrap')) {
+      setMoreMenuOpen(false);
+    }
+  });
+  $('st-more-menu').addEventListener('click', (e) => {
+    if (e.target.closest('button')) setMoreMenuOpen(false);
+  });
+
   const drawer = $('studio-drawer');
-  $('st-dock-settings').addEventListener('click', () => drawer.classList.toggle('closed'));
-  $('st-drawer-close').addEventListener('click', () => drawer.classList.add('closed'));
+  $('st-dock-settings').addEventListener('click', () => setDrawerOpen(drawer.classList.contains('closed')));
+  $('st-drawer-close').addEventListener('click', () => setDrawerOpen(false));
+  $('st-drawer-backdrop').addEventListener('click', () => setDrawerOpen(false));
 
   // Studio tap-to-play/pause (ignore accidental text drag)
   let pointerDownY = 0;
@@ -1557,7 +1726,7 @@ function bindEvents() {
       if (mode === 'live' && !voiceFollow.isRunning() && voiceFollow.isSupported()) {
         voiceFollow.setScriptText(prompter.getPlainText());
         voiceFollow.start(prompter.getSettings().speechLang || 'zh-TW');
-      } else if (mode === 'script' && voiceFollow.isRunning()) {
+      } else if (mode === 'script' && voiceFollow.isRunning() && !state.voiceFollowWanted) {
         voiceFollow.stop();
       }
     });
@@ -1598,16 +1767,27 @@ function bindEvents() {
     });
   });
   $('st-mirror-preview').addEventListener('change', (e) => camera.setMirror(e.target.checked));
+  $('st-mirror-record').addEventListener('change', (e) => persistScriptSetting({ mirrorRecord: e.target.checked }));
   $('st-cam-select').addEventListener('change', async (e) => {
+    if (camera.getState().isRecording) return;
     if (camera.getState().isActive) {
-      const devices = await camera.start({ videoId: e.target.value });
-      await populateCameraDevices(devices);
+      try {
+        const devices = await camera.start({ videoId: e.target.value });
+        await populateCameraDevices(devices);
+      } catch (err) {
+        showToast(formatCameraErrorMessage(err), 'error');
+      }
     }
   });
   $('st-mic-select').addEventListener('change', async (e) => {
+    if (camera.getState().isRecording) return;
     if (camera.getState().isActive) {
-      const devices = await camera.start({ audioId: e.target.value });
-      await populateCameraDevices(devices);
+      try {
+        const devices = await camera.start({ audioId: e.target.value });
+        await populateCameraDevices(devices);
+      } catch (err) {
+        showToast(formatCameraErrorMessage(err), 'error');
+      }
     }
   });
 
@@ -1629,11 +1809,13 @@ function bindEvents() {
 
     const action = btn.dataset.takeAction;
     if (action === 'download') {
-      const filename = `${slugifyFilename(take.scriptTitle)}_${new Date(take.createdAt).toISOString().slice(0, 10)}.${take.ext || 'webm'}`;
-      downloadBlob(take.blob, filename);
+      const filename = `${slugifyFilename(take.scriptTitle)}_${safeDateTag(take.createdAt)}.${take.ext || 'webm'}`;
+      const res = await downloadBlob(take.blob, filename);
+      if (res?.native) showToast(i18n.t('savedToPhone'), 'success');
     } else if (action === 'download-srt' && take.srt) {
-      const filename = `${slugifyFilename(take.scriptTitle)}_${new Date(take.createdAt).toISOString().slice(0, 10)}.srt`;
-      downloadBlob(new Blob([take.srt], { type: 'text/plain;charset=utf-8' }), filename);
+      const filename = `${slugifyFilename(take.scriptTitle)}_${safeDateTag(take.createdAt)}.srt`;
+      const res = await downloadBlob(new Blob([take.srt], { type: 'text/plain;charset=utf-8' }), filename);
+      if (res?.native) showToast(i18n.t('savedToPhone'), 'success');
     } else if (action === 'share') {
       await shareTake(take);
     } else if (action === 'delete') {
@@ -1648,9 +1830,13 @@ function bindEvents() {
   // Keyboard & Bluetooth Remote Shortcuts
   window.addEventListener('keydown', (e) => {
     const tag = (e.target?.tagName || '').toLowerCase();
-    const isEditing = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable;
+    const isEditing = tag === 'input' || tag === 'textarea' || tag === 'select' || tag === 'button' || tag === 'a' || e.target?.isContentEditable;
 
     if (e.key === 'Escape') {
+      if ($('st-more-menu')?.classList.contains('open')) {
+        setMoreMenuOpen(false);
+        return;
+      }
       if (!$('take-preview-modal').classList.contains('hidden')) {
         closeTakePreviewModal();
         return;
@@ -1668,7 +1854,7 @@ function bindEvents() {
         return;
       }
       if (!drawer.classList.contains('closed')) {
-        drawer.classList.add('closed');
+        setDrawerOpen(false);
         return;
       }
     }
@@ -1717,83 +1903,78 @@ function bindEvents() {
       toggleVoiceFollow();
     } else if (e.key === 's' || e.key === 'S') {
       e.preventDefault();
-      drawer.classList.toggle('closed');
+      setDrawerOpen(drawer.classList.contains('closed'));
     }
   });
 }
 
 // ========== BOOTSTRAP ==========
 async function init() {
-  const savedTheme = await getPref('theme', 'studio');
-  const savedLang = await getPref('lang', navigator.language?.startsWith('zh') ? 'zh-TW' : 'en');
+  let savedTheme = 'studio';
+  let savedLang = navigator.language?.startsWith('zh') ? 'zh-TW' : 'en';
+  let idbOk = true;
+
+  try {
+    savedTheme = await getPref('theme', 'studio');
+    savedLang = await getPref('lang', savedLang);
+    state.scripts = await getAllScripts();
+    state.takes = await getAllTakes();
+
+    // One-time gentle migrations
+    const migratedOverlay = await getPref('migratedOverlayV22', false);
+    if (!migratedOverlay && state.scripts.length > 0) {
+      for (const s of state.scripts) {
+        if (s.settings && s.settings.overlayOpacity === 0.52) {
+          s.settings.overlayOpacity = 0.18;
+          await saveScript(s);
+        }
+        if (s.settings && !s.settings.splitRatioPct) {
+          s.settings.splitRatioPct = 54;
+          s.settings.cameraFit = 'cover';
+          await saveScript(s);
+        }
+      }
+      await setPref('migratedOverlayV22', true).catch(() => {});
+    }
+
+    const cleanedStarters = await getPref('cleanedStarterHeadingsV261', false);
+    if (!cleanedStarters && state.scripts.length > 0) {
+      for (const s of state.scripts) {
+        const cleaned = (s.contentHtml || '')
+          .replace(/<h2>\s*歡迎使用\s*CueFlow\s*提詞機\s*<\/h2>\s*/gi, '')
+          .replace(/<h2>\s*Welcome\s+to\s+CueFlow\s+Teleprompter\s*<\/h2>\s*/gi, '');
+        if (cleaned !== s.contentHtml) {
+          s.contentHtml = cleaned;
+          await saveScript(s);
+        }
+      }
+      await setPref('cleanedStarterHeadingsV261', true).catch(() => {});
+    }
+
+    const migratedSubStyle = await getPref('migratedSubStyleV262', false);
+    if (!migratedSubStyle && state.scripts.length > 0) {
+      for (const s of state.scripts) {
+        if (s.settings && (!s.settings.subtitleStyle || s.settings.subtitleStyle === 'clean')) {
+          s.settings.subtitleStyle = 'outline';
+          await saveScript(s);
+        }
+      }
+      await setPref('migratedSubStyleV262', true).catch(() => {});
+    }
+  } catch (err) {
+    idbOk = false;
+    console.error('IndexedDB unavailable, using in-memory mode:', err);
+  }
+
   applyTheme(savedTheme);
   i18n.setLang(savedLang);
 
-  state.scripts = await getAllScripts();
-  state.takes = await getAllTakes();
-
-  // One-time gentle upgrade so existing scripts created before v2.2.0
-  // benefit from the brighter camera overlay default (18% instead of 52%)
-  const migratedOverlay = await getPref('migratedOverlayV22', false);
-  if (!migratedOverlay && state.scripts.length > 0) {
-    for (const s of state.scripts) {
-      if (s.settings && s.settings.overlayOpacity === 0.52) {
-        s.settings.overlayOpacity = 0.18;
-        await saveScript(s);
-      }
-      if (s.settings && !s.settings.splitRatioPct) {
-        s.settings.splitRatioPct = 54;
-        s.settings.cameraFit = 'contain';
-        await saveScript(s);
-      }
-    }
-    await setPref('migratedOverlayV22', true);
-  }
-
-  // One-time gentle cleanup to remove promotional starter headings so demos feel professional
-  const cleanedStarters = await getPref('cleanedStarterHeadingsV261', false);
-  if (!cleanedStarters && state.scripts.length > 0) {
-    for (const s of state.scripts) {
-      const cleaned = (s.contentHtml || '')
-        .replace(/<h2>\s*歡迎使用\s*CueFlow\s*提詞機\s*<\/h2>\s*/gi, '')
-        .replace(/<h2>\s*Welcome\s+to\s+CueFlow\s+Teleprompter\s*<\/h2>\s*/gi, '');
-      if (cleaned !== s.contentHtml) {
-        s.contentHtml = cleaned;
-        await saveScript(s);
-      }
-    }
-    await setPref('cleanedStarterHeadingsV261', true);
-  }
-
-  // One-time migration to frameless cinema white subtitles as default
-  const migratedSubStyle = await getPref('migratedSubStyleV262', false);
-  if (!migratedSubStyle && state.scripts.length > 0) {
-    for (const s of state.scripts) {
-      if (s.settings && (!s.settings.subtitleStyle || s.settings.subtitleStyle === 'clean')) {
-        s.settings.subtitleStyle = 'outline';
-        await saveScript(s);
-      }
-    }
-    await setPref('migratedSubStyleV262', true);
-  }
-
-  // One-time migration to full-bleed ratio recording ('cover') so 16:9 / 9:16 / 1:1 look distinct
-  const migratedV280 = await getPref('migratedV280AspectFit', false);
-  if (!migratedV280 && state.scripts.length > 0) {
-    for (const s of state.scripts) {
-      if (s.settings) {
-        s.settings.cameraFit = 'cover';
-        if (!s.settings.aspect) s.settings.aspect = '16:9';
-        await saveScript(s);
-      }
-    }
-    await setPref('migratedV280AspectFit', true);
-  }
-
   if (state.scripts.length === 0) {
     const starters = buildStarterScripts();
-    for (const s of starters) {
-      await saveScript(s);
+    if (idbOk) {
+      for (const s of starters) {
+        try { await saveScript(s); } catch { /* ignore */ }
+      }
     }
     state.scripts = starters;
   }
@@ -1803,20 +1984,33 @@ async function init() {
   applyTranslations();
   updateTakesBadge();
 
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  if (!idbOk) {
+    showToast(i18n.t('dbError'), 'error');
+  } else {
+    requestPersistentStorage();
   }
 
-  // Friendly one-time install tip for iPhone / iPad Safari
+  // Register Service Worker ONLY on web/PWA (never inside native Capacitor APK!)
+  const isNative = Boolean(window.Capacitor?.isNativePlatform?.());
+  if (!isNative && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    navigator.serviceWorker.register('./sw.js').then((reg) => {
+      reg.update().catch(() => {});
+    }).catch(() => {});
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      showToast(i18n.t('updateReadyToast'), 'info');
+    });
+  }
+
   if (isIOSSafari()) {
-    const shown = await getPref('iosInstallTipShown', false);
-    if (!shown) {
-      setTimeout(() => showToast(i18n.t('iosInstallHint'), 'info'), 1500);
-      setPref('iosInstallTipShown', true);
-    }
+    try {
+      const shown = await getPref('iosInstallTipShown', false);
+      if (!shown) {
+        setTimeout(() => showToast(i18n.t('iosInstallHint'), 'info'), 1500);
+        setPref('iosInstallTipShown', true).catch(() => {});
+      }
+    } catch { /* ignore */ }
   }
 
-  // Re-acquire Wake Lock if tab returns to foreground during active session
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && state.view === 'studio' && (prompter.getIsPlaying() || camera.getState().isRecording || voiceFollow.isRunning())) {
       acquireWakeLock();

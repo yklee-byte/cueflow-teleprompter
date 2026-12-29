@@ -1,7 +1,7 @@
 import { decorateForPrompter, estimateReadSeconds, stripHtml, DEFAULT_SCRIPT_SETTINGS } from './utils.js';
 
 /**
- * Smooth 60fps requestAnimationFrame teleprompter engine.
+ * Smooth 60fps requestAnimationFrame teleprompter engine (v3.0.0).
  * Supports variable speed, progress scrubbing, eye-line focus bar with dimming,
  * horizontal/vertical mirror mode, countdown timer, elapsed/remaining timers,
  * and Voice-Follow smooth interpolation.
@@ -18,6 +18,7 @@ export function createPrompterEngine({
   onPlayStateChange,
   onFinish,
   onCountdown,
+  onScrub,
 }) {
   let settings = { ...DEFAULT_SCRIPT_SETTINGS };
   let decoratedHtml = '';
@@ -32,6 +33,7 @@ export function createPrompterEngine({
   let isCountingDown = false;
   let isUserScrubbing = false;
   let cameraOverlayActive = false;
+  let manualScrollNotifyTimer = 0;
 
   function setCameraOverlayActive(active) {
     cameraOverlayActive = Boolean(active);
@@ -160,13 +162,25 @@ export function createPrompterEngine({
 
     const max = getMaxScroll();
     if (isPlaying) {
-      scrollPos = Math.min(max, scrollPos + settings.speed * dt);
-      viewportEl.scrollTop = scrollPos;
-      elapsedSec += dt;
+      if (max <= 0) {
+        isPlaying = false;
+        rafId = 0;
+        emitTick();
+        onPlayStateChange?.(false);
+        onFinish?.();
+        return;
+      }
+
+      if (settings.speed > 0) {
+        scrollPos = Math.min(max, scrollPos + settings.speed * dt);
+        viewportEl.scrollTop = scrollPos;
+        elapsedSec += dt;
+      }
       emitTick();
 
-      if (scrollPos >= max && max > 0) {
+      if (scrollPos >= max && settings.speed > 0) {
         isPlaying = false;
+        rafId = 0;
         onPlayStateChange?.(false);
         onFinish?.();
         return;
@@ -178,20 +192,29 @@ export function createPrompterEngine({
       if (Math.abs(diff) > 1) {
         scrollPos += diff * Math.min(1, dt * 6.5);
         viewportEl.scrollTop = scrollPos;
-        elapsedSec += dt;
+        if (settings.speed > 0) {
+          elapsedSec += dt;
+        }
         emitTick();
         rafId = requestAnimationFrame(frame);
       } else {
         targetVoicePos = null;
         rafId = 0;
       }
+    } else {
+      rafId = 0;
     }
   }
 
   function startImmediate() {
     cancelCountdown();
     const max = getMaxScroll();
-    if (scrollPos >= max - 2 && max > 0) {
+    if (max <= 0) {
+      emitTick();
+      onFinish?.();
+      return;
+    }
+    if (scrollPos >= max - 2) {
       scrollPos = 0;
       viewportEl.scrollTop = 0;
       elapsedSec = 0;
@@ -248,6 +271,10 @@ export function createPrompterEngine({
   function stop() {
     pause();
     targetVoicePos = null;
+    if (manualScrollNotifyTimer) {
+      clearTimeout(manualScrollNotifyTimer);
+      manualScrollNotifyTimer = 0;
+    }
   }
 
   function togglePlay({ useCountdown = false } = {}) {
@@ -277,11 +304,13 @@ export function createPrompterEngine({
   }
 
   function scrubToRatio(ratio) {
+    const clamped = Math.max(0, Math.min(1, Number(ratio) || 0));
     const max = getMaxScroll();
-    scrollPos = Math.max(0, Math.min(max, ratio * max));
+    scrollPos = Math.max(0, Math.min(max, clamped * max));
     targetVoicePos = null;
     viewportEl.scrollTop = scrollPos;
     emitTick();
+    onScrub?.(getProgressRatio());
   }
 
   function nudge(deltaPx) {
@@ -290,6 +319,7 @@ export function createPrompterEngine({
     targetVoicePos = null;
     viewportEl.scrollTop = scrollPos;
     emitTick();
+    onScrub?.(getProgressRatio());
   }
 
   function glideToVoiceRatio(ratio) {
@@ -307,18 +337,27 @@ export function createPrompterEngine({
     if (!isPlaying && targetVoicePos === null) {
       scrollPos = viewportEl.scrollTop;
       emitTick();
+      if (manualScrollNotifyTimer) clearTimeout(manualScrollNotifyTimer);
+      manualScrollNotifyTimer = setTimeout(() => {
+        manualScrollNotifyTimer = 0;
+        onScrub?.(getProgressRatio());
+      }, 150);
     }
   }, { passive: true });
 
   if (progressInputEl) {
+    const endScrub = () => { isUserScrubbing = false; };
     progressInputEl.addEventListener('pointerdown', () => { isUserScrubbing = true; });
-    progressInputEl.addEventListener('pointerup', () => { isUserScrubbing = false; });
+    progressInputEl.addEventListener('pointerup', endScrub);
+    progressInputEl.addEventListener('pointercancel', endScrub);
+    progressInputEl.addEventListener('blur', endScrub);
     progressInputEl.addEventListener('input', () => {
       scrubToRatio(Number(progressInputEl.value) / 1000);
     });
   }
 
   window.addEventListener('resize', () => {
+    if (!viewportEl.clientHeight) return; // Skip layout work when Studio view is hidden
     applyVisualSettings();
     emitTick();
   });

@@ -9,6 +9,7 @@ export const DEFAULT_SCRIPT_SETTINGS = {
   splitRatioPct: 54,    // camera share in Side-by-Side mode (35–70%)
   aspect: '16:9',       // '16:9' | '9:16' | '1:1' (saved per script)
   cameraFit: 'cover',   // 'cover' (full-bleed ratio, zero black bars) | 'contain' (full uncropped face)
+  mirrorRecord: false,  // keep recorded video un-mirrored by default (separate from preview mirror)
   subtitleEnabled: false, // burn subtitles into recorded video & export .srt
   subtitleMode: 'script', // 'script' (zero-typo synced with script/voice) | 'live' (live speech transcript)
   subtitleStyle: 'outline', // 'outline' (default frameless cinema white) | 'accent' (frameless warm yellow) | 'clean' (soft mist)
@@ -67,14 +68,15 @@ export function uid(prefix = 'id') {
 }
 
 export function stripHtml(html = '') {
-  const div = document.createElement('div');
-  div.innerHTML = html;
-  // Turn block breaks into newlines for accurate text extraction
-  div.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
-  div.querySelectorAll('p, div, h1, h2, h3, h4, li').forEach((el) => {
-    el.append('\n');
+  const doc = new DOMParser().parseFromString(`<div>${html || ''}</div>`, 'text/html');
+  const root = doc.body.firstChild;
+  if (!root) return '';
+  // Turn block breaks into newlines for accurate text extraction without executing inline handlers
+  root.querySelectorAll('br').forEach((br) => br.replaceWith(doc.createTextNode('\n')));
+  root.querySelectorAll('p, div, h1, h2, h3, h4, li').forEach((el) => {
+    el.appendChild(doc.createTextNode('\n'));
   });
-  return (div.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+  return (root.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 export function countReadableUnits(text = '') {
@@ -93,8 +95,12 @@ export function countReadableUnits(text = '') {
 export function estimateReadSeconds(text = '', speedSetting = 45) {
   const { cjkCount, wordCount } = countReadableUnits(text);
   // Natural speaking pace baseline at speed 45:
-  // ~140 WPM for English, ~220 CPM for Traditional Chinese
-  const factor = Math.max(0.35, Math.min(3.2, speedSetting / 45));
+  // ~140 WPM for English, ~220 CPM for Traditional Chinese.
+  // In Manual mode (speed <= 0), report natural baseline speaking time (factor = 1).
+  const speedNum = Number(speedSetting);
+  const factor = (!Number.isFinite(speedNum) || speedNum <= 0)
+    ? 1
+    : Math.max(0.35, Math.min(3.2, speedNum / 45));
   const enSeconds = (wordCount / (140 * factor)) * 60;
   const cjkSeconds = (cjkCount / (220 * factor)) * 60;
   const cues = (text.match(/\[(PAUSE|停頓|SLOW|放慢)/gi) || []).length * 1.5;
@@ -286,7 +292,70 @@ export function htmlToMarkdown(html = '') {
   return walk(wrapper).replace(/\n{3,}/g, '\n\n').trim();
 }
 
-export function downloadBlob(blob, filename) {
+function arrayBufferToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+async function writeBlobChunkedToCapacitor(Filesystem, path, blob, directory = 'CACHE') {
+  // 192 KB is divisible by 3, ensuring clean unpadded base64 chunks when appending
+  const CHUNK_SIZE = 192 * 1024;
+  if (blob.size <= CHUNK_SIZE) {
+    const base64 = arrayBufferToBase64(await blob.arrayBuffer());
+    return Filesystem.writeFile({ path, data: base64, directory });
+  }
+
+  let writtenUri = null;
+  for (let offset = 0; offset < blob.size; offset += CHUNK_SIZE) {
+    const slice = blob.slice(offset, Math.min(blob.size, offset + CHUNK_SIZE));
+    const base64 = arrayBufferToBase64(await slice.arrayBuffer());
+    if (offset === 0) {
+      const res = await Filesystem.writeFile({ path, data: base64, directory });
+      writtenUri = res?.uri || null;
+    } else if (typeof Filesystem.appendFile === 'function') {
+      await Filesystem.appendFile({ path, data: base64, directory });
+    } else {
+      const fullBase64 = arrayBufferToBase64(await blob.arrayBuffer());
+      const res = await Filesystem.writeFile({ path, data: fullBase64, directory });
+      writtenUri = res?.uri || null;
+      break;
+    }
+  }
+  if (!writtenUri && typeof Filesystem.getUri === 'function') {
+    const uriRes = await Filesystem.getUri({ path, directory });
+    writtenUri = uriRes?.uri || null;
+  }
+  return { uri: writtenUri };
+}
+
+export async function downloadBlob(blob, filename) {
+  const cap = window.Capacitor;
+  const plugins = cap?.isNativePlatform?.() ? (cap.Plugins || {}) : null;
+
+  // Native Android APK path: write via Capacitor Filesystem + open Share sheet fallback
+  if (plugins?.Filesystem && plugins?.Share) {
+    try {
+      const written = await writeBlobChunkedToCapacitor(plugins.Filesystem, filename, blob, 'CACHE');
+      if (written?.uri) {
+        await plugins.Share.share({
+          title: filename,
+          files: [written.uri],
+        });
+        return { ok: true, native: true };
+      }
+    } catch (err) {
+      const msg = String(err?.message || err || '').toLowerCase();
+      if (msg.includes('cancel')) return { ok: true, native: true };
+      console.error('Native downloadBlob failed:', err);
+      return { ok: false, native: true };
+    }
+  }
+
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -296,7 +365,8 @@ export function downloadBlob(blob, filename) {
   setTimeout(() => {
     a.remove();
     URL.revokeObjectURL(url);
-  }, 500);
+  }, 15000);
+  return { ok: true, native: false };
 }
 
 export function slugifyFilename(title = 'script') {

@@ -1,19 +1,30 @@
 import { speedPxToLevel } from './utils.js';
 
 /**
- * Hybrid Floating Teleprompter Controller (v2.5.0).
+ * Hybrid Floating Teleprompter Controller (v3.0.0).
  *
  * - Desktop Chromium (Chrome / Edge): supports true always-on-top Document PiP
- *   with crisp buttons (Play/Pause, Reset, Speed -/+, Font A-/A+, S/M/L, Close).
+ *   with crisp buttons (Play/Pause, Reset, Speed -/+, Font A-/A+, Close).
  * - Mobile / Android APK / Fallback: opens a buttery-smooth, draggable,
- *   clearly resizable translucent floating card inside CueFlow with:
- *   - Dedicated drag header (only header uses touch-action: none so button taps NEVER drop!)
- *   - Large, obvious 34x34 corner resize grip (⤢) positioned completely clear of buttons
- *   - One-tap S / M / L size preset buttons
- *   - Independent font size (A- / A+) controls
- *   - Instant live opacity control (◐- / ◐+ with visible %)
- *   - Play / Pause, Reset, Speed - / +, and Close buttons with immediate feedback
+ *   clearly resizable translucent floating card inside CueFlow.
+ *
+ * v3.0.0 hardening:
+ * - Dirty-checks update() so 60fps ticks do not hammer DOM/layout.
+ * - Full-content FNV-1a checksum in html signature so mid-script edits never stale.
+ * - Initial speed labels rendered with speedPxToLevel().
+ * - Dynamic S/M/L presets + window resize re-clamp for rotation/keyboard changes.
+ * - Pointer cancel + horizontal movement threshold on tap-to-play scroll area.
  */
+
+function computeHtmlSig(html = '') {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < html.length; i++) {
+    h ^= html.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return `${html.length}:${(h >>> 0).toString(36)}:${html.slice(0, 16)}:${html.slice(-16)}`;
+}
+
 export function createPipController({ onPlayPause, onSpeedChange, onFontChange, onReset, onStateChange, onFallback, getLabels }) {
   let mode = null; // 'document-pip' | 'popup' | 'in-app' | null
   let pipWindow = null;
@@ -25,6 +36,9 @@ export function createPipController({ onPlayPause, onSpeedChange, onFontChange, 
   let guideEl = null;
   let cardEl = null;
   let lastData = {};
+  let prev = {};
+  let cachedMaxScroll = -1;
+  let resizeHandler = null;
 
   function labels() {
     const l = getLabels?.() || {};
@@ -54,13 +68,10 @@ export function createPipController({ onPlayPause, onSpeedChange, onFontChange, 
     return false;
   }
 
-  function close() {
-    if (pipWindow && !pipWindow.closed) {
-      try { pipWindow.close(); } catch { /* ignore */ }
-    }
-    if (cardEl) {
-      cardEl.remove();
-      cardEl = null;
+  function resetStateRefs() {
+    if (resizeHandler) {
+      window.removeEventListener('resize', resizeHandler);
+      resizeHandler = null;
     }
     pipWindow = null;
     mode = null;
@@ -69,6 +80,19 @@ export function createPipController({ onPlayPause, onSpeedChange, onFontChange, 
     playBtn = null;
     speedLabel = null;
     guideEl = null;
+    prev = {};
+    cachedMaxScroll = -1;
+  }
+
+  function close() {
+    if (pipWindow && !pipWindow.closed) {
+      try { pipWindow.close(); } catch { /* ignore */ }
+    }
+    if (cardEl) {
+      cardEl.remove();
+      cardEl = null;
+    }
+    resetStateRefs();
     onStateChange?.(false, null);
   }
 
@@ -84,9 +108,44 @@ export function createPipController({ onPlayPause, onSpeedChange, onFontChange, 
     });
   }
 
+  function getDynamicPresets() {
+    const isNarrow = window.innerWidth <= 640;
+    return {
+      s: { w: Math.min(window.innerWidth - 16, 268), h: 190 },
+      m: { w: Math.min(window.innerWidth - 16, isNarrow ? 344 : 420), h: isNarrow ? 255 : 285 },
+      l: { w: Math.min(window.innerWidth - 12, isNarrow ? 376 : 560), h: Math.min(window.innerHeight - 160, isNarrow ? 380 : 420) },
+    };
+  }
+
+  function bindTapToToggle(targetScrollEl) {
+    let downX = 0;
+    let downY = 0;
+    let tracking = false;
+    targetScrollEl.addEventListener('pointerdown', (e) => {
+      if (!e.isPrimary) {
+        tracking = false;
+        return;
+      }
+      downX = e.clientX;
+      downY = e.clientY;
+      tracking = true;
+    });
+    targetScrollEl.addEventListener('pointercancel', () => {
+      tracking = false;
+    });
+    targetScrollEl.addEventListener('pointerup', (e) => {
+      if (!tracking) return;
+      tracking = false;
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) < 8) {
+        onPlayPause?.();
+      }
+    });
+  }
+
   function buildExternalDocument(win, initialData) {
     const doc = win.document;
     const lbl = labels();
+    const initSpeedLevel = speedPxToLevel(initialData.speed ?? 45);
     doc.title = lbl.title;
 
     const styleEl = doc.createElement('style');
@@ -190,7 +249,7 @@ export function createPipController({ onPlayPause, onSpeedChange, onFontChange, 
         </div>
         <div class="pip-group">
           <button type="button" id="pip-slower">−</button>
-          <span class="speed" id="pip-speed">${initialData.speed ?? 45}</span>
+          <span class="speed" id="pip-speed">${initSpeedLevel}</span>
           <button type="button" id="pip-faster">+</button>
           <button type="button" id="pip-close" title="${lbl.close}">✕</button>
         </div>
@@ -206,6 +265,8 @@ export function createPipController({ onPlayPause, onSpeedChange, onFontChange, 
     playBtn = doc.getElementById('pip-play');
     speedLabel = doc.getElementById('pip-speed');
     guideEl = doc.getElementById('pip-guide');
+    prev = {};
+    cachedMaxScroll = -1;
 
     bindSafeClick(playBtn, () => onPlayPause?.());
     bindSafeClick(doc.getElementById('pip-reset'), () => onReset?.());
@@ -214,7 +275,9 @@ export function createPipController({ onPlayPause, onSpeedChange, onFontChange, 
     bindSafeClick(doc.getElementById('pip-slower'), () => onSpeedChange?.(-5));
     bindSafeClick(doc.getElementById('pip-faster'), () => onSpeedChange?.(5));
     bindSafeClick(doc.getElementById('pip-close'), () => close());
-    scrollEl.addEventListener('click', () => onPlayPause?.());
+    bindTapToToggle(scrollEl);
+
+    win.addEventListener('resize', () => { cachedMaxScroll = -1; });
 
     win.addEventListener('keydown', (e) => {
       if (e.code === 'Space') { e.preventDefault(); onPlayPause?.(); }
@@ -226,13 +289,7 @@ export function createPipController({ onPlayPause, onSpeedChange, onFontChange, 
 
     win.addEventListener('pagehide', () => {
       if (mode === 'document-pip' || mode === 'popup') {
-        pipWindow = null;
-        mode = null;
-        scrollEl = null;
-        contentEl = null;
-        playBtn = null;
-        speedLabel = null;
-        guideEl = null;
+        resetStateRefs();
         onStateChange?.(false, null);
       }
     });
@@ -242,29 +299,30 @@ export function createPipController({ onPlayPause, onSpeedChange, onFontChange, 
 
   function clampPosition(el) {
     const rect = el.getBoundingClientRect();
-    const maxLeft = Math.max(0, window.innerWidth - rect.width);
-    const maxTop = Math.max(0, window.innerHeight - rect.height);
+    const maxW = Math.max(240, window.innerWidth - 10);
+    const maxH = Math.max(170, window.innerHeight - 60);
+    if (rect.width > maxW) el.style.width = `${Math.round(maxW)}px`;
+    if (rect.height > maxH) el.style.height = `${Math.round(maxH)}px`;
+
+    const clampedRect = el.getBoundingClientRect();
+    const maxLeft = Math.max(0, window.innerWidth - clampedRect.width);
+    const maxTop = Math.max(0, window.innerHeight - clampedRect.height);
     const left = Math.max(0, Math.min(maxLeft, parseFloat(el.style.left) || 0));
     const top = Math.max(0, Math.min(maxTop, parseFloat(el.style.top) || 0));
     el.style.left = `${Math.round(left)}px`;
     el.style.top = `${Math.round(top)}px`;
+    cachedMaxScroll = -1;
   }
 
   function openInAppFloatingCard(initialData) {
     const lbl = labels();
-    const isNarrow = window.innerWidth <= 640;
+    const initSpeedLevel = speedPxToLevel(initialData.speed ?? 45);
     const el = document.createElement('div');
     el.className = 'floating-card';
     el.setAttribute('role', 'region');
     el.setAttribute('aria-label', lbl.title);
 
-    const presets = {
-      s: { w: Math.min(window.innerWidth - 16, 268), h: 190 },
-      m: { w: Math.min(window.innerWidth - 16, isNarrow ? 344 : 420), h: isNarrow ? 255 : 285 },
-      l: { w: Math.min(window.innerWidth - 12, isNarrow ? 376 : 560), h: Math.min(window.innerHeight - 160, isNarrow ? 380 : 420) },
-    };
-
-    const startSize = presets.m;
+    const startSize = getDynamicPresets().m;
     const initLeft = Math.max(8, Math.round((window.innerWidth - startSize.w) / 2));
     const initTop = Math.max(118, Math.min(window.innerHeight - startSize.h - 130, 126));
 
@@ -297,7 +355,7 @@ export function createPipController({ onPlayPause, onSpeedChange, onFontChange, 
         <div class="fc-group">
           <button type="button" class="fc-btn" id="fc-op-down" title="Opacity −">◐</button>
           <button type="button" class="fc-btn" id="fc-slower">−</button>
-          <span class="fc-speed" id="fc-speed">${initialData.speed ?? 45}</span>
+          <span class="fc-speed" id="fc-speed">${initSpeedLevel}</span>
           <button type="button" class="fc-btn" id="fc-faster">+</button>
         </div>
       </div>
@@ -315,8 +373,16 @@ export function createPipController({ onPlayPause, onSpeedChange, onFontChange, 
     playBtn = el.querySelector('#fc-play');
     speedLabel = el.querySelector('#fc-speed');
     guideEl = el.querySelector('#fc-guide');
+    prev = {};
+    cachedMaxScroll = -1;
 
-    // Cycle opacity smoothly across 3 clear levels (78% -> 50% -> 28% -> 94%)
+    // Re-clamp card on rotation or soft-keyboard resize
+    resizeHandler = () => {
+      if (cardEl && cardEl.isConnected) clampPosition(cardEl);
+    };
+    window.addEventListener('resize', resizeHandler);
+
+    // Cycle opacity smoothly across 4 clear levels
     const alphaSteps = [0.94, 0.78, 0.50, 0.28];
     let alphaIdx = 1;
     const applyAlpha = () => {
@@ -327,10 +393,10 @@ export function createPipController({ onPlayPause, onSpeedChange, onFontChange, 
     };
     applyAlpha();
 
-    // Size preset buttons (S / M / L)
+    // Size preset buttons (S / M / L) computed dynamically for current viewport
     const sizeBtns = el.querySelectorAll('[data-fc-size]');
     const applySizePreset = (key) => {
-      const p = presets[key];
+      const p = getDynamicPresets()[key];
       if (!p) return;
       el.style.width = `${p.w}px`;
       el.style.height = `${p.h}px`;
@@ -352,12 +418,8 @@ export function createPipController({ onPlayPause, onSpeedChange, onFontChange, 
     });
     bindSafeClick(el.querySelector('#fc-close'), () => close());
 
-    // Tap text area to toggle play/pause (ignore scroll drags)
-    let scrollDownY = 0;
-    scrollEl.addEventListener('pointerdown', (e) => { scrollDownY = e.clientY; });
-    scrollEl.addEventListener('pointerup', (e) => {
-      if (Math.abs(e.clientY - scrollDownY) < 8) onPlayPause?.();
-    });
+    // Tap text area to toggle play/pause (ignores scroll drags and horizontal swipes)
+    bindTapToToggle(scrollEl);
 
     // Dedicated drag header (mouse + touch via Pointer Events)
     const header = el.querySelector('#fc-drag-bar');
@@ -398,6 +460,7 @@ export function createPipController({ onPlayPause, onSpeedChange, onFontChange, 
       const nextH = Math.max(170, Math.min(window.innerHeight - 60, resizeState.startH + (e.clientY - resizeState.startY)));
       el.style.width = `${Math.round(nextW)}px`;
       el.style.height = `${Math.round(nextH)}px`;
+      cachedMaxScroll = -1;
     });
     const endResize = () => { resizeState = null; };
     resizer.addEventListener('pointerup', endResize);
@@ -461,39 +524,88 @@ export function createPipController({ onPlayPause, onSpeedChange, onFontChange, 
     const { html, isPlaying, speed, fontSize, lineHeight, textColor, mirrorH, mirrorV, showGuide, guidePosPct, progressRatio } = lastData;
     const lbl = labels();
 
+    let layoutDirty = false;
+
     if (contentEl && html !== undefined) {
-      const sig = `${html.length}:${html.slice(0, 48)}`;
-      if (contentEl.dataset.sig !== sig) {
+      const sig = computeHtmlSig(html);
+      if (prev.sig !== sig) {
         contentEl.innerHTML = html;
-        contentEl.dataset.sig = sig;
+        prev.sig = sig;
+        layoutDirty = true;
       }
     }
+
     if (contentEl) {
       if (fontSize) {
         const scale = mode === 'in-app' ? 0.56 : 0.68;
-        contentEl.style.fontSize = `${Math.max(15, Math.round(fontSize * scale))}px`;
+        const nextFont = `${Math.max(15, Math.round(fontSize * scale))}px`;
+        if (prev.font !== nextFont) {
+          contentEl.style.fontSize = nextFont;
+          prev.font = nextFont;
+          layoutDirty = true;
+        }
       }
-      if (lineHeight) contentEl.style.lineHeight = String(lineHeight);
-      if (textColor) contentEl.style.color = textColor;
-      const sx = mirrorH ? -1 : 1;
-      const sy = mirrorV ? -1 : 1;
-      contentEl.style.transform = `scale(${sx}, ${sy})`;
+      if (lineHeight) {
+        const nextLh = String(lineHeight);
+        if (prev.lh !== nextLh) {
+          contentEl.style.lineHeight = nextLh;
+          prev.lh = nextLh;
+          layoutDirty = true;
+        }
+      }
+      if (textColor && prev.color !== textColor) {
+        contentEl.style.color = textColor;
+        prev.color = textColor;
+      }
+      const nextTransform = `scale(${mirrorH ? -1 : 1}, ${mirrorV ? -1 : 1})`;
+      if (prev.transform !== nextTransform) {
+        contentEl.style.transform = nextTransform;
+        prev.transform = nextTransform;
+      }
     }
+
     if (playBtn && isPlaying !== undefined) {
-      playBtn.textContent = isPlaying ? lbl.pause : lbl.play;
-    }
-    if (speedLabel && speed !== undefined) {
-      speedLabel.textContent = String(speedPxToLevel(speed));
-    }
-    if (guideEl) {
-      if (showGuide !== undefined) guideEl.style.display = showGuide ? 'block' : 'none';
-      if (guidePosPct !== undefined) {
-        guideEl.style.top = mode === 'in-app' ? '28%' : `${Math.max(15, Math.min(70, guidePosPct))}%`;
+      const nextPlayText = isPlaying ? lbl.pause : lbl.play;
+      if (prev.playText !== nextPlayText) {
+        playBtn.textContent = nextPlayText;
+        prev.playText = nextPlayText;
       }
     }
+
+    if (speedLabel && speed !== undefined) {
+      const nextSpeed = String(speedPxToLevel(speed));
+      if (prev.speed !== nextSpeed) {
+        speedLabel.textContent = nextSpeed;
+        prev.speed = nextSpeed;
+      }
+    }
+
+    if (guideEl) {
+      if (showGuide !== undefined) {
+        const nextDisplay = showGuide ? 'block' : 'none';
+        if (prev.guideDisplay !== nextDisplay) {
+          guideEl.style.display = nextDisplay;
+          prev.guideDisplay = nextDisplay;
+        }
+      }
+      if (guidePosPct !== undefined) {
+        const nextTop = mode === 'in-app' ? '28%' : `${Math.max(15, Math.min(70, guidePosPct))}%`;
+        if (prev.guideTop !== nextTop) {
+          guideEl.style.top = nextTop;
+          prev.guideTop = nextTop;
+        }
+      }
+    }
+
     if (scrollEl && typeof progressRatio === 'number') {
-      const maxScroll = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
-      scrollEl.scrollTop = progressRatio * maxScroll;
+      if (layoutDirty || cachedMaxScroll < 0) {
+        cachedMaxScroll = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+      }
+      const targetTop = Math.round(progressRatio * cachedMaxScroll);
+      if (prev.scrollTop !== targetTop) {
+        scrollEl.scrollTop = targetTop;
+        prev.scrollTop = targetTop;
+      }
     }
   }
 

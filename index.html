@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="CueFlow" />
   <meta name="description" content="Ad-free, privacy-first bilingual teleprompter with variable speed, voice follow, camera recording, and rich script editing." />
-  <title>CueFlow 提詞機</title>
+  <title>CueFlow — Teleprompter</title>
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <link rel="manifest" href="./manifest.webmanifest" />
@@ -23,17 +23,17 @@
 </head>
 <body>
   <!-- Hidden global file input -->
-  <input type="file" id="global-file-input" class="hidden" accept=".txt,.md,.markdown,.docx,.pdf,text/plain,text/markdown" />
+  <input type="file" id="global-file-input" class="hidden" accept="application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown,.txt,.md,.markdown,.docx,.pdf" />
 
   <!-- Top Navigation Bar -->
   <header class="topbar" id="main-topbar">
     <div class="brand">
       <img src="./icons/icon.svg" alt="CueFlow logo" />
       <span class="brand-text" data-i18n="appName">CueFlow</span>
-      <span class="brand-badge">Ad-Free</span>
+      <span class="brand-badge" data-i18n="adFreeBadge">Ad-Free</span>
     </div>
 
-    <nav class="nav-tabs" aria-label="Primary navigation">
+    <nav class="nav-tabs" aria-label="Primary navigation" data-i18n-aria-label="navAria">
       <button class="nav-tab active" data-nav="library">
         <span data-i18n="navLibrary">Scripts</span>
       </button>
@@ -51,9 +51,9 @@
 
     <div class="topbar-actions">
       <button class="btn btn-sm btn-primary hidden" id="btn-install-pwa" data-i18n="installApp">Install App</button>
-      <button class="btn btn-sm" id="btn-share-phone" title="Open & Install on Phone">📲 <span data-i18n="navSharePhone" class="hide-mobile">Phone App</span></button>
-      <button class="btn btn-sm hide-mobile" id="btn-shortcuts" title="Keyboard & Remote Shortcuts">⌨ <span data-i18n="navShortcuts">Shortcuts</span></button>
-      <select class="select-pill" id="theme-select" aria-label="Theme">
+      <button class="btn btn-sm" id="btn-share-phone" title="Open & Install on Phone" data-i18n-title="sharePhoneTitle" aria-label="Phone App" data-i18n-aria-label="navSharePhone">📲 <span data-i18n="navSharePhone" class="hide-mobile">Phone App</span></button>
+      <button class="btn btn-sm hide-mobile" id="btn-shortcuts" title="Keyboard & Remote Shortcuts" data-i18n-title="shortcutsTitle" aria-label="Shortcuts" data-i18n-aria-label="navShortcuts">⌨ <span data-i18n="navShortcuts">Shortcuts</span></button>
+      <select class="select-pill" id="theme-select" aria-label="Theme" data-i18n-aria-label="themeAria">
         <option value="studio" data-i18n="themeStudio">Studio Dark</option>
         <option value="light" data-i18n="themeLight">Light</option>
         <option value="contrast" data-i18n="themeContrast">High Contrast</option>
@@ -74,7 +74,7 @@
             <span class="privacy-pill">● <span data-i18n="demoWarningLocal">100% private · No ads · No watermark</span></span>
           </div>
           <div class="page-actions">
-            <button class="btn btn-sm btn-ghost" id="btn-force-update" title="Clear cache & load latest version">↻ v2.9.1</button>
+            <button class="btn btn-sm btn-ghost" id="btn-force-update" title="v3.0.0">↻ <span data-i18n="checkUpdateBtn">Check Updates</span> <span class="hide-mobile">· v3.0.0</span></button>
             <button class="btn" id="btn-import-file">📂 <span data-i18n="importFile">Import File</span></button>
             <button class="btn btn-primary" id="btn-new-script">＋ <span data-i18n="newScript">New Script</span></button>
           </div>
@@ -85,7 +85,7 @@
             <span class="search-icon">🔍</span>
             <input type="search" id="library-search" class="input-field" data-i18n-placeholder="searchPlaceholder" placeholder="Search scripts by title or content…" />
           </div>
-          <select id="library-sort" class="select-pill">
+          <select id="library-sort" class="select-pill" aria-label="Sort scripts" data-i18n-aria-label="sortAria">
             <option value="updated" data-i18n="sortUpdated">Recently Updated</option>
             <option value="title" data-i18n="sortTitle">Title (A–Z)</option>
             <option value="duration" data-i18n="sortDuration">Duration</option>
@@ -128,26 +128,26 @@
             <button class="btn btn-sm btn-primary" id="btn-editor-present">▶ <span data-i18n="openInStudio">Open Prompter</span></button>
           </div>
 
-          <div class="editor-toolbar" role="toolbar" aria-label="Formatting toolbar">
-            <button class="tool-btn" data-cmd="undo" data-i18n-title="toolUndo" title="Undo">↩</button>
-            <button class="tool-btn" data-cmd="redo" data-i18n-title="toolRedo" title="Redo">↪</button>
+          <div class="editor-toolbar" role="toolbar" aria-label="Formatting toolbar" data-i18n-aria-label="editorToolbarAria">
+            <button class="tool-btn" data-cmd="undo" data-i18n-title="toolUndo" title="Undo" aria-label="Undo" data-i18n-aria-label="toolUndo">↩</button>
+            <button class="tool-btn" data-cmd="redo" data-i18n-title="toolRedo" title="Redo" aria-label="Redo" data-i18n-aria-label="toolRedo">↪</button>
             <div class="toolbar-sep"></div>
-            <button class="tool-btn" data-cmd="bold" data-i18n-title="toolBold" title="Bold"><strong>B</strong></button>
-            <button class="tool-btn" data-cmd="italic" data-i18n-title="toolItalic" title="Italic"><em>I</em></button>
-            <button class="tool-btn" data-cmd="underline" data-i18n-title="toolUnderline" title="Underline"><u>U</u></button>
-            <button class="tool-btn" id="tool-heading" data-i18n-title="toolHeading" title="Section Heading">H2</button>
+            <button class="tool-btn" data-cmd="bold" data-i18n-title="toolBold" title="Bold" aria-label="Bold" data-i18n-aria-label="toolBold"><strong>B</strong></button>
+            <button class="tool-btn" data-cmd="italic" data-i18n-title="toolItalic" title="Italic" aria-label="Italic" data-i18n-aria-label="toolItalic"><em>I</em></button>
+            <button class="tool-btn" data-cmd="underline" data-i18n-title="toolUnderline" title="Underline" aria-label="Underline" data-i18n-aria-label="toolUnderline"><u>U</u></button>
+            <button class="tool-btn" id="tool-heading" data-i18n-title="toolHeading" title="Section Heading" aria-label="Section Heading" data-i18n-aria-label="toolHeading">H2</button>
             <div class="toolbar-sep"></div>
-            <button class="tool-btn" data-highlight="hl-amber" data-i18n-title="toolHighlightYellow" title="Highlight Amber"><span class="swatch" style="background:#f59e0b"></span></button>
-            <button class="tool-btn" data-highlight="hl-cyan" data-i18n-title="toolHighlightCyan" title="Highlight Cyan"><span class="swatch" style="background:#22d3ee"></span></button>
-            <button class="tool-btn" data-highlight="hl-green" data-i18n-title="toolHighlightGreen" title="Highlight Green"><span class="swatch" style="background:#22c55e"></span></button>
-            <button class="tool-btn" id="tool-text-accent" data-i18n-title="toolTextAccent" title="Accent Text" style="color:var(--accent)">A</button>
-            <button class="tool-btn" id="tool-clear-fmt" data-i18n-title="toolClearFormat" title="Clear Formatting">Tx</button>
+            <button class="tool-btn" data-highlight="hl-amber" data-i18n-title="toolHighlightYellow" title="Highlight Amber" aria-label="Highlight Amber" data-i18n-aria-label="toolHighlightYellow"><span class="swatch" style="background:#f59e0b"></span></button>
+            <button class="tool-btn" data-highlight="hl-cyan" data-i18n-title="toolHighlightCyan" title="Highlight Cyan" aria-label="Highlight Cyan" data-i18n-aria-label="toolHighlightCyan"><span class="swatch" style="background:#22d3ee"></span></button>
+            <button class="tool-btn" data-highlight="hl-green" data-i18n-title="toolHighlightGreen" title="Highlight Green" aria-label="Highlight Green" data-i18n-aria-label="toolHighlightGreen"><span class="swatch" style="background:#22c55e"></span></button>
+            <button class="tool-btn" id="tool-text-accent" data-i18n-title="toolTextAccent" title="Accent Text" aria-label="Accent Text" data-i18n-aria-label="toolTextAccent" style="color:var(--accent)">A</button>
+            <button class="tool-btn" id="tool-clear-fmt" data-i18n-title="toolClearFormat" title="Clear Formatting" aria-label="Clear Formatting" data-i18n-aria-label="toolClearFormat">Tx</button>
             <div class="toolbar-sep"></div>
-            <button class="tool-btn" data-cue="pause" style="color:#f59e0b" data-i18n="cuePause">[PAUSE]</button>
-            <button class="tool-btn" data-cue="slow" style="color:#f43f5e" data-i18n="cueSlow">[SLOW DOWN]</button>
-            <button class="tool-btn" data-cue="smile" style="color:#22c55e" data-i18n="cueSmile">[SMILE]</button>
-            <button class="tool-btn" data-cue="slide" style="color:#c084fc" data-i18n="cueSlide">[SLIDE]</button>
-            <button class="tool-btn" data-cue="lens" style="color:#38bdf8" data-i18n="cueLookLens">[LOOK AT LENS]</button>
+            <button class="tool-btn cue-btn-pause" data-cue="pause" data-i18n="cuePause">[PAUSE]</button>
+            <button class="tool-btn cue-btn-slow" data-cue="slow" data-i18n="cueSlow">[SLOW DOWN]</button>
+            <button class="tool-btn cue-btn-smile" data-cue="smile" data-i18n="cueSmile">[SMILE]</button>
+            <button class="tool-btn cue-btn-slide" data-cue="slide" data-i18n="cueSlide">[SLIDE]</button>
+            <button class="tool-btn cue-btn-lens" data-cue="lens" data-i18n="cueLookLens">[LOOK AT LENS]</button>
           </div>
 
           <div class="editor-canvas-wrap">
@@ -174,32 +174,32 @@
           </div>
 
           <div class="control-group">
-            <div class="control-label"><span data-i18n="speedLabel">Scroll Speed (0–10)</span><strong id="ed-val-speed">4 · Natural</strong></div>
+            <label class="control-label" for="ed-speed"><span data-i18n="speedLabel">Scroll Speed (0–10)</span><strong id="ed-val-speed">4 · Natural</strong></label>
             <input type="range" id="ed-speed" min="0" max="10" step="0.5" value="4" />
           </div>
 
           <div class="control-group">
-            <div class="control-label"><span data-i18n="fontSizeLabel">Font Size</span><strong id="ed-val-font">42px</strong></div>
+            <label class="control-label" for="ed-font"><span data-i18n="fontSizeLabel">Font Size</span><strong id="ed-val-font">42px</strong></label>
             <input type="range" id="ed-font" min="22" max="88" step="2" value="42" />
           </div>
 
           <div class="control-group">
-            <div class="control-label"><span data-i18n="lineHeightLabel">Line Spacing</span><strong id="ed-val-lh">1.55</strong></div>
+            <label class="control-label" for="ed-lh"><span data-i18n="lineHeightLabel">Line Spacing</span><strong id="ed-val-lh">1.55</strong></label>
             <input type="range" id="ed-lh" min="1.2" max="2.2" step="0.05" value="1.55" />
           </div>
 
           <div class="control-group">
-            <div class="control-label"><span data-i18n="marginLabel">Script Width</span><strong id="ed-val-width">78%</strong></div>
+            <label class="control-label" for="ed-width"><span data-i18n="marginLabel">Script Width</span><strong id="ed-val-width">78%</strong></label>
             <input type="range" id="ed-width" min="45" max="100" step="1" value="78" />
           </div>
 
           <div class="control-group">
-            <div class="control-label"><span data-i18n="guidePosLabel">Eye-Line Position</span><strong id="ed-val-guide">38%</strong></div>
+            <label class="control-label" for="ed-guide"><span data-i18n="guidePosLabel">Eye-Line Position</span><strong id="ed-val-guide">38%</strong></label>
             <input type="range" id="ed-guide" min="15" max="70" step="1" value="38" />
           </div>
 
           <div class="control-group">
-            <div class="control-label"><span data-i18n="countdownLabel">Countdown</span></div>
+            <label class="control-label" for="ed-countdown"><span data-i18n="countdownLabel">Countdown</span></label>
             <select id="ed-countdown" class="select-pill">
               <option value="0" data-i18n="offLabel">Off</option>
               <option value="3" selected>3s</option>
@@ -216,25 +216,30 @@
       <!-- Studio Top Bar -->
       <div class="studio-topbar">
         <div class="group studio-top-left">
-          <button class="studio-btn hide-mobile" id="st-btn-exit">← <span data-i18n="studioExit">Exit</span></button>
+          <button class="studio-btn hide-mobile" id="st-btn-exit" data-i18n-title="studioExit" title="Exit">← <span data-i18n="studioExit">Exit</span></button>
           <span class="studio-script-name hide-mobile" id="st-script-title">—</span>
-          <button class="studio-btn" id="st-btn-cam">📷 <span data-i18n="cameraOn">Camera On</span></button>
-          <button class="studio-btn hidden" id="st-btn-flip" data-i18n-title="cameraFlip" title="Flip Camera">🔄 <span data-i18n="cameraFlip" class="hide-mobile">Flip</span></button>
+          <button class="studio-btn" id="st-btn-cam" data-i18n-title="cameraOn" title="Camera On" aria-pressed="false">📷 <span class="cam-label lbl-full" data-i18n="cameraOn">Camera On</span><span class="cam-label lbl-short" data-i18n="camShort">Cam</span></button>
         </div>
 
-        <div class="segmented-modes" role="group" aria-label="Camera layout mode">
-          <button class="seg-btn active" id="st-btn-layout-overlay" data-layout="overlay" data-i18n="layoutOverlay">Background</button>
-          <button class="seg-btn" id="st-btn-layout-split" data-layout="split" data-i18n="layoutSplit">Top</button>
-          <button class="seg-btn" id="st-btn-layout-text" data-layout="text" data-i18n="layoutTextOnly">Hidden</button>
+        <div class="segmented-modes" role="group" aria-label="Camera layout mode" data-i18n-aria-label="layoutModeAria">
+          <button class="seg-btn active" id="st-btn-layout-overlay" data-layout="overlay" data-i18n="layoutOverlay">Overlay</button>
+          <button class="seg-btn" id="st-btn-layout-split" data-layout="split" data-i18n="layoutSplit">Split</button>
+          <button class="seg-btn" id="st-btn-layout-text" data-layout="text" data-i18n="layoutTextOnly">Script Only</button>
         </div>
 
         <div class="group studio-top-right">
-          <button class="studio-btn" id="st-btn-lens-lock" data-i18n-title="lensLockHint">🎯 <span data-i18n="lensLock" class="hide-mobile">Lens Lock</span></button>
-          <button class="studio-btn" id="st-btn-cc" data-i18n-title="subtitlesTitle">CC</button>
-          <button class="studio-btn" id="st-btn-voice">🎙 <span data-i18n="voiceFollow" class="hide-mobile">Voice Follow</span></button>
-          <button class="studio-btn" id="st-btn-mirror-h" title="Mirror Horizontally">↔ <span data-i18n="mirrorH" class="hide-mobile">Mirror H</span></button>
-          <button class="studio-btn" id="st-btn-guide">― <span data-i18n="guideToggle" class="hide-mobile">Eye-Line</span></button>
-          <button class="studio-btn" id="st-btn-pip" data-i18n-title="pipHint">⧉ <span data-i18n="pipOpen" class="hide-mobile">Pop-Out PiP</span></button>
+          <button class="studio-btn" id="st-btn-lens-lock" data-i18n-title="lensLockHint" aria-pressed="false">🎯 <span class="lbl-full" data-i18n="lensLock">Gaze Helper</span><span class="lbl-short" data-i18n="lensShort">Gaze</span></button>
+          <button class="studio-btn" id="st-btn-cc" data-i18n-title="subtitlesTitle" aria-pressed="false"><span class="cc-icon">CC</span><span class="lbl-full" data-i18n="ccLabel">Subtitles</span><span class="lbl-short" data-i18n="ccShort">Sub</span></button>
+          <button class="studio-btn" id="st-btn-voice" data-i18n-title="voiceStartHint" title="Voice Scroll" aria-pressed="false">🎙 <span class="lbl-full" data-i18n="voiceFollow">Voice Scroll</span><span class="lbl-short" data-i18n="voiceShort">Voice</span></button>
+          <div class="more-menu-wrap">
+            <button class="studio-btn more-trigger-btn" id="st-btn-more" data-i18n-title="moreTools" title="More" aria-expanded="false" aria-controls="st-more-menu" aria-label="More" data-i18n-aria-label="moreTools">⋯</button>
+            <div class="more-menu" id="st-more-menu">
+              <button class="studio-btn hidden" id="st-btn-flip" data-i18n-title="cameraFlip" title="Front/Back">🔄 <span data-i18n="cameraFlip">Front/Back</span></button>
+              <button class="studio-btn" id="st-btn-mirror-h" data-i18n-title="mirrorH" title="Left-Right Flip" aria-pressed="false">↔ <span data-i18n="mirrorH" class="hide-mobile">Left-Right Flip</span></button>
+              <button class="studio-btn" id="st-btn-guide" data-i18n-title="guideToggle" title="Reading Line" aria-pressed="false">― <span data-i18n="guideToggle" class="hide-mobile">Reading Line</span></button>
+              <button class="studio-btn" id="st-btn-pip" data-i18n-title="pipHint" aria-pressed="false">⧉ <span data-i18n="pipOpen" class="hide-mobile">Float Window</span></button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -262,7 +267,7 @@
           <div class="stage-status">
             <span class="status-pill rec hidden" id="st-pill-rec">● <span data-i18n="recordingBadge">REC</span> <span id="st-rec-timer">00:00</span></span>
             <span class="status-pill cam-hidden-pill hidden" id="st-pill-cam-hidden">📷 <span data-i18n="cameraHiddenBadge">Camera active (hidden)</span></span>
-            <span class="status-pill voice hidden" id="st-pill-voice">🎙 <span id="st-voice-label">Listening…</span></span>
+            <span class="status-pill voice hidden" id="st-pill-voice">🎙 <span id="st-voice-label">Listening…</span><span class="voice-transcript" id="st-voice-transcript"></span></span>
           </div>
 
           <div class="prompter-viewport" id="prompter-viewport" data-i18n-title="tapToToggle" title="Tap script to play / pause">
@@ -291,20 +296,23 @@
           </div>
         </div>
 
+        <!-- Mobile backdrop for Studio Settings Drawer -->
+        <div class="drawer-backdrop hidden" id="st-drawer-backdrop" aria-hidden="true"></div>
+
         <!-- Studio Settings Drawer -->
-        <aside class="studio-drawer closed" id="studio-drawer">
+        <aside class="studio-drawer closed" id="studio-drawer" aria-label="Settings" data-i18n-aria-label="settingsToggle">
           <div class="drawer-header">
             <h3 data-i18n="settingsToggle">Settings</h3>
-            <button class="studio-btn" id="st-drawer-close">✕</button>
+            <button class="studio-btn" id="st-drawer-close" aria-label="Close" data-i18n-aria-label="close" data-i18n-title="close" title="Close">✕</button>
           </div>
 
           <!-- Lens-Lock Camera-Core Gaze Controls -->
           <div class="lens-panel">
-            <div class="lens-panel-head">
-              <strong data-i18n="lensLock">Lens Lock</strong>
+            <label class="lens-panel-head" for="st-lens-lock-toggle" style="cursor:pointer;">
+              <strong data-i18n="lensLock">Gaze Helper</strong>
               <input type="checkbox" id="st-lens-lock-toggle" />
-            </div>
-            <p class="lens-panel-hint" data-i18n="lensLockHint">Hugs the active line right under your camera lens in a narrow centered column to keep your gaze natural.</p>
+            </label>
+            <p class="lens-panel-hint" data-i18n="lensLockHint">Places the active line right under your camera lens in a narrow centered column so your gaze stays natural.</p>
             <div class="control-group">
               <div class="control-label"><span data-i18n="lensPresetLabel">Lens Position Preset</span></div>
               <div class="preset-row">
@@ -314,7 +322,7 @@
               </div>
             </div>
             <div class="control-group">
-              <div class="control-label"><span data-i18n="lensWidthLabel">Focus Column Width</span><strong id="st-val-lens-width">390px</strong></div>
+              <label class="control-label" for="st-lens-width"><span data-i18n="lensWidthLabel">Focus Column Width</span><strong id="st-val-lens-width">390px</strong></label>
               <input type="range" id="st-lens-width" min="240" max="680" step="10" value="390" />
             </div>
             <div class="control-group">
@@ -324,7 +332,7 @@
                 <button class="studio-btn active" data-text-align="left" data-i18n="lensAlignLeft">Left</button>
               </div>
             </div>
-            <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:#cbd5e1;cursor:pointer;">
+            <label class="setting-check-label">
               <input type="checkbox" id="st-auto-hide-chrome" checked />
               <span data-i18n="autoHideBarLabel">Auto-hide top bar while playing</span>
             </label>
@@ -332,24 +340,24 @@
 
           <!-- Broadcast Subtitles (CC) Panel -->
           <div class="lens-panel subtitle-panel">
-            <div class="lens-panel-head">
+            <label class="lens-panel-head" for="st-sub-toggle" style="cursor:pointer;">
               <strong data-i18n="subtitlesTitle">Video Subtitles (CC)</strong>
               <input type="checkbox" id="st-sub-toggle" />
-            </div>
-            <p class="lens-panel-hint" data-i18n="subtitlesHint">Recorded videos get subtitles burned in AND a separate .srt file in Takes.</p>
+            </label>
+            <p class="lens-panel-hint" data-i18n="subtitlesHint">Burns subtitles directly into your video AND saves a separate .srt file in Takes.</p>
             <div class="control-group">
               <div class="control-label"><span data-i18n="subtitlesModeLabel">Sync Mode</span></div>
               <div class="preset-row">
-                <button class="studio-btn active" data-sub-mode="script" data-i18n="subtitlesModeScript">Script Sync (No Typos)</button>
-                <button class="studio-btn" data-sub-mode="live" data-i18n="subtitlesModeLive">Live Speech (Ad-Lib)</button>
+                <button class="studio-btn active" data-sub-mode="script" data-i18n="subtitlesModeScript">Match Script</button>
+                <button class="studio-btn" data-sub-mode="live" data-i18n="subtitlesModeLive">Live Speech</button>
               </div>
             </div>
             <div class="control-group">
               <div class="control-label"><span data-i18n="subtitlesStyleLabel">Subtitle Style</span></div>
               <div class="preset-row">
-                <button class="studio-btn active" data-sub-style="outline" data-i18n="subtitlesStyleOutline">Frameless White</button>
-                <button class="studio-btn" data-sub-style="accent" data-i18n="subtitlesStyleAccent">Frameless Yellow</button>
-                <button class="studio-btn" data-sub-style="clean" data-i18n="subtitlesStyleClean">Soft Mist</button>
+                <button class="studio-btn active" data-sub-style="outline" data-i18n="subtitlesStyleOutline">White Outline</button>
+                <button class="studio-btn" data-sub-style="accent" data-i18n="subtitlesStyleAccent">Yellow Outline</button>
+                <button class="studio-btn" data-sub-style="clean" data-i18n="subtitlesStyleClean">Soft Bar</button>
               </div>
             </div>
             <div class="control-group">
@@ -363,37 +371,37 @@
           </div>
 
           <div class="control-group">
-            <div class="control-label"><span data-i18n="fontSizeLabel">Font Size</span><strong id="st-val-font">42px</strong></div>
+            <label class="control-label" for="st-font"><span data-i18n="fontSizeLabel">Font Size</span><strong id="st-val-font">42px</strong></label>
             <input type="range" id="st-font" min="22" max="88" step="2" value="42" />
           </div>
 
           <div class="control-group">
-            <div class="control-label"><span data-i18n="lineHeightLabel">Line Spacing</span><strong id="st-val-lh">1.55</strong></div>
+            <label class="control-label" for="st-lh"><span data-i18n="lineHeightLabel">Line Spacing</span><strong id="st-val-lh">1.55</strong></label>
             <input type="range" id="st-lh" min="1.2" max="2.2" step="0.05" value="1.55" />
           </div>
 
           <div class="control-group">
-            <div class="control-label"><span data-i18n="marginLabel">Script Width</span><strong id="st-val-width">78%</strong></div>
+            <label class="control-label" for="st-width"><span data-i18n="marginLabel">Script Width</span><strong id="st-val-width">78%</strong></label>
             <input type="range" id="st-width" min="45" max="100" step="1" value="78" />
           </div>
 
           <div class="control-group">
-            <div class="control-label"><span data-i18n="guidePosLabel">Eye-Line Position</span><strong id="st-val-guide">38%</strong></div>
+            <label class="control-label" for="st-guide"><span data-i18n="guidePosLabel">Eye-Line Position</span><strong id="st-val-guide">38%</strong></label>
             <input type="range" id="st-guide" min="15" max="70" step="1" value="38" />
           </div>
 
           <div class="control-group">
-            <div class="control-label"><span data-i18n="dimOpacityLabel">Focus Dimming</span><strong id="st-val-dim">58%</strong></div>
+            <label class="control-label" for="st-dim"><span data-i18n="dimOpacityLabel">Fade Other Lines</span><strong id="st-val-dim">58%</strong></label>
             <input type="range" id="st-dim" min="0" max="85" step="1" value="58" />
           </div>
 
           <div class="control-group">
-            <div class="control-label"><span data-i18n="bgOpacityLabel">Overlay Darkness</span><strong id="st-val-overlay">18%</strong></div>
+            <label class="control-label" for="st-overlay"><span data-i18n="bgOpacityLabel">Camera Dim</span><strong id="st-val-overlay">18%</strong></label>
             <input type="range" id="st-overlay" min="0" max="80" step="1" value="18" />
           </div>
 
           <div class="control-group">
-            <div class="control-label"><span data-i18n="splitRatioLabel">Camera Frame Size</span><strong id="st-val-split">54%</strong></div>
+            <label class="control-label" for="st-split-ratio"><span data-i18n="splitRatioLabel">Camera Size</span><strong id="st-val-split">54%</strong></label>
             <input type="range" id="st-split-ratio" min="35" max="70" step="1" value="54" />
           </div>
 
@@ -408,17 +416,17 @@
           <div class="control-group">
             <div class="control-label"><span data-i18n="textColorLabel">Text Color</span></div>
             <div class="color-chips" id="st-text-colors">
-              <button class="color-chip active" data-color="#f8fafc" style="background:#f8fafc" title="White"></button>
-              <button class="color-chip" data-color="#fef08a" style="background:#fef08a" title="Warm Yellow"></button>
-              <button class="color-chip" data-color="#a5f3fc" style="background:#a5f3fc" title="Soft Cyan"></button>
-              <button class="color-chip" data-color="#bbf7d0" style="background:#bbf7d0" title="Mint Green"></button>
-              <button class="color-chip" data-color="#fed7aa" style="background:#fed7aa" title="Soft Amber"></button>
+              <button class="color-chip active" data-color="#f8fafc" style="background:#f8fafc" data-i18n-title="colorWhite" data-i18n-aria-label="colorWhite" title="White" aria-label="White"></button>
+              <button class="color-chip" data-color="#fef08a" style="background:#fef08a" data-i18n-title="colorYellow" data-i18n-aria-label="colorYellow" title="Warm Yellow" aria-label="Warm Yellow"></button>
+              <button class="color-chip" data-color="#a5f3fc" style="background:#a5f3fc" data-i18n-title="colorCyan" data-i18n-aria-label="colorCyan" title="Soft Cyan" aria-label="Soft Cyan"></button>
+              <button class="color-chip" data-color="#bbf7d0" style="background:#bbf7d0" data-i18n-title="colorGreen" data-i18n-aria-label="colorGreen" title="Mint Green" aria-label="Mint Green"></button>
+              <button class="color-chip" data-color="#fed7aa" style="background:#fed7aa" data-i18n-title="colorAmber" data-i18n-aria-label="colorAmber" title="Soft Amber" aria-label="Soft Amber"></button>
             </div>
           </div>
 
           <div class="control-group">
-            <div class="control-label"><span data-i18n="countdownLabel">Countdown</span></div>
-            <select id="st-countdown">
+            <label class="control-label" for="st-countdown"><span data-i18n="countdownLabel">Countdown</span></label>
+            <select id="st-countdown" aria-label="Countdown duration" data-i18n-aria-label="countdownAria">
               <option value="0" data-i18n="offLabel">Off</option>
               <option value="3" selected>3s</option>
               <option value="5">5s</option>
@@ -427,15 +435,15 @@
           </div>
 
           <div class="control-group">
-            <div class="control-label"><span data-i18n="voiceLang">Speech Lang</span></div>
-            <select id="st-speech-lang">
+            <label class="control-label" for="st-speech-lang"><span data-i18n="voiceLang">Speech Lang</span></label>
+            <select id="st-speech-lang" aria-label="Speech recognition language" data-i18n-aria-label="speechLangAria">
               <option value="zh-TW">繁體中文 (zh-TW)</option>
               <option value="en-US">English (en-US)</option>
             </select>
           </div>
 
           <div class="control-group">
-            <button class="studio-btn" id="st-btn-mirror-v">↕ <span data-i18n="mirrorV">Flip V</span></button>
+            <button class="studio-btn" id="st-btn-mirror-v" aria-pressed="false">↕ <span data-i18n="mirrorV">Upside Down</span></button>
           </div>
 
           <hr style="border:none;border-top:1px solid rgba(148,163,184,0.16)" />
@@ -454,19 +462,25 @@
           </div>
 
           <div class="control-group">
-            <div class="control-label"><span data-i18n="selectCamera">Camera</span></div>
-            <select id="st-cam-select"></select>
+            <label class="control-label" for="st-cam-select"><span data-i18n="selectCamera">Camera</span></label>
+            <select id="st-cam-select" aria-label="Select camera" data-i18n-aria-label="camSelectAria"></select>
           </div>
 
           <div class="control-group">
-            <div class="control-label"><span data-i18n="selectMic">Microphone</span></div>
-            <select id="st-mic-select"></select>
+            <label class="control-label" for="st-mic-select"><span data-i18n="selectMic">Microphone</span></label>
+            <select id="st-mic-select" aria-label="Select microphone" data-i18n-aria-label="micSelectAria"></select>
           </div>
 
-          <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:#cbd5e1;cursor:pointer;">
+          <label class="setting-check-label">
             <input type="checkbox" id="st-mirror-preview" checked />
             <span data-i18n="mirrorPreview">Mirror Camera Preview</span>
           </label>
+
+          <label class="setting-check-label">
+            <input type="checkbox" id="st-mirror-record" />
+            <span data-i18n="mirrorRecordLabel">Mirror Saved Video</span>
+          </label>
+          <p class="setting-hint" data-i18n="mirrorRecordHint">Leave off so shirts, slides, and text look normal in the final video.</p>
         </aside>
       </div>
 
@@ -474,30 +488,30 @@
       <div class="studio-dock">
         <div class="scrub-row">
           <span id="st-time-elapsed">00:00</span>
-          <input type="range" id="st-progress" min="0" max="1000" value="0" aria-label="Script progress" />
+          <input type="range" id="st-progress" min="0" max="1000" value="0" aria-label="Script progress" data-i18n-aria-label="progressAria" />
           <span id="st-time-remaining">−00:00</span>
         </div>
 
         <div class="dock-controls">
           <div class="dock-group dock-primary-row">
-            <button class="studio-btn dock-util-btn" id="st-dock-back" title="Exit">← <span data-i18n="dockBack">Back</span></button>
-            <button class="studio-btn" id="st-btn-reset" title="Reset (R)">↺ <span data-i18n="reset" class="hide-mobile">Reset</span></button>
+            <button class="studio-btn dock-util-btn show-mobile-only" id="st-dock-back" data-i18n-title="studioExit" title="Exit" aria-label="Back" data-i18n-aria-label="dockBack">← <span data-i18n="dockBack" class="dock-util-label">Back</span></button>
+            <button class="studio-btn" id="st-btn-reset" data-i18n-title="reset" title="Reset (R)" aria-label="Reset" data-i18n-aria-label="reset">↺ <span data-i18n="reset" class="hide-mobile">Reset</span></button>
             <button class="dock-play-btn" id="st-btn-play">▶ <span data-i18n="play">Play</span></button>
             <button class="dock-rec-btn" id="st-btn-record"><span class="rec-dot"></span><span data-i18n="record">Record</span></button>
-            <button class="studio-btn dock-util-btn" id="st-dock-settings" title="Settings">⚙ <span data-i18n="dockSettings">Settings</span></button>
+            <button class="studio-btn dock-util-btn" id="st-dock-settings" data-i18n-title="settingsToggle" title="Settings" aria-label="Settings" data-i18n-aria-label="dockSettings">⚙ <span data-i18n="dockSettings" class="dock-util-label">Settings</span></button>
           </div>
 
           <div class="dock-group speed-inline">
-            <button class="studio-btn" id="st-speed-down" title="Slower">−</button>
-            <input type="range" id="st-speed" min="0" max="10" step="0.5" value="4" aria-label="Scroll speed (0 to 10)" />
+            <button class="studio-btn" id="st-speed-down" data-i18n-title="speedDown" title="Slower" aria-label="Slower" data-i18n-aria-label="speedDown">−</button>
+            <input type="range" id="st-speed" min="0" max="10" step="0.5" value="4" aria-label="Scroll speed (0 to 10)" data-i18n-aria-label="speedAria" />
             <span class="speed-val" id="st-val-speed">4</span>
-            <button class="studio-btn" id="st-speed-up" title="Faster">+</button>
+            <button class="studio-btn" id="st-speed-up" data-i18n-title="speedUp" title="Faster" aria-label="Faster" data-i18n-aria-label="speedUp">+</button>
           </div>
 
           <div class="dock-group hide-mobile">
-            <button class="studio-btn" id="st-font-down" data-i18n-title="fontSmaller">A−</button>
-            <button class="studio-btn" id="st-font-up" data-i18n-title="fontLarger">A+</button>
-            <button class="studio-btn" id="st-btn-shortcuts" title="Shortcuts">⌨</button>
+            <button class="studio-btn" id="st-font-down" data-i18n-title="fontSmaller" aria-label="Smaller Text" data-i18n-aria-label="fontSmaller">A−</button>
+            <button class="studio-btn" id="st-font-up" data-i18n-title="fontLarger" aria-label="Larger Text" data-i18n-aria-label="fontLarger">A+</button>
+            <button class="studio-btn" id="st-btn-shortcuts" data-i18n-title="navShortcuts" title="Shortcuts" aria-label="Shortcuts" data-i18n-aria-label="navShortcuts">⌨</button>
           </div>
         </div>
       </div>
@@ -537,7 +551,7 @@
           <h2 id="shortcuts-modal-title" data-i18n="shortcutsTitle">Keyboard & Bluetooth Remote Shortcuts</h2>
           <p data-i18n="shortcutsSubtitle">Works with standard keyboards, presentation clickers, and Bluetooth media remotes.</p>
         </div>
-        <button class="btn btn-icon btn-ghost" id="btn-close-shortcuts">✕</button>
+        <button class="btn btn-icon btn-ghost" id="btn-close-shortcuts" aria-label="Close" data-i18n-aria-label="close" data-i18n-title="close" title="Close">✕</button>
       </div>
       <div class="modal-body">
         <div class="shortcut-list">
@@ -553,7 +567,7 @@
           <div class="shortcut-row"><span data-i18n="lensLock">Lens Lock</span><span class="kbd">L</span></div>
           <div class="shortcut-row"><span data-i18n="shortcutFontUp">Increase font size</span><span class="kbd">]</span></div>
           <div class="shortcut-row"><span data-i18n="shortcutFontDown">Decrease font size</span><span class="kbd">[</span></div>
-          <div class="shortcut-row"><span data-i18n="shortcutVoice">Toggle Voice Follow mode</span><span class="kbd">V</span></div>
+          <div class="shortcut-row"><span data-i18n="shortcutVoice">Toggle Voice Scroll mode</span><span class="kbd">V</span></div>
           <div class="shortcut-row"><span data-i18n="shortcutSettings">Toggle settings panel</span><span class="kbd">S</span></div>
           <div class="shortcut-row"><span data-i18n="shortcutEsc">Cancel countdown / close modal / exit panel</span><span class="kbd">Esc</span></div>
         </div>
@@ -573,15 +587,15 @@
           <h2 id="share-phone-title" data-i18n="sharePhoneTitle">Open & Install on Your Phone</h2>
           <p data-i18n="sharePhoneSubtitle">Scan with any Android or iPhone camera — zero ads, free for you and your friends.</p>
         </div>
-        <button class="btn btn-icon btn-ghost" id="btn-close-share-phone">✕</button>
+        <button class="btn btn-icon btn-ghost" id="btn-close-share-phone" aria-label="Close" data-i18n-aria-label="close" data-i18n-title="close" title="Close">✕</button>
       </div>
       <div class="modal-body share-modal-body">
         <div class="share-local-banner hidden" id="share-local-warning" data-i18n="shareLocalWarning">
-          You are currently on a local PC address (127.0.0.1).
+          You are currently on a local PC address (e.g. localhost / 127.0.0.1).
         </div>
 
         <div class="share-qr-row">
-          <div class="share-qr-box" id="share-qr-box" aria-label="QR Code"></div>
+          <div class="share-qr-box" id="share-qr-box" aria-label="QR Code" data-i18n-aria-label="qrAria"></div>
           <div class="share-qr-info">
             <label class="control-label" for="share-url-input" data-i18n="shareUrlLabel">App Link</label>
             <div class="share-url-bar">
@@ -619,7 +633,7 @@
           <h2 id="take-preview-title" data-i18n="takePreviewTitle">Recording Complete!</h2>
           <p data-i18n="takePreviewSubtitle">Review your take right away, download it, share with friends, or record again.</p>
         </div>
-        <button class="btn btn-icon btn-ghost" id="btn-close-take-preview">✕</button>
+        <button class="btn btn-icon btn-ghost" id="btn-close-take-preview" aria-label="Close" data-i18n-aria-label="close" data-i18n-title="close" title="Close">✕</button>
       </div>
       <div class="modal-body take-preview-body">
         <div class="take-video-wrap" id="tp-video-wrap">

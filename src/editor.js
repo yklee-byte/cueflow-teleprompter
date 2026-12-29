@@ -1,7 +1,7 @@
 import { sanitizeHtml, stripHtml, countReadableUnits, estimateReadSeconds, formatDuration, DEFAULT_SCRIPT_SETTINGS } from './utils.js';
 
 /**
- * Rich presentation script editor controller.
+ * Rich presentation script editor controller (v3.0.0).
  * Supports bold, italic, underline, highlights, accent color, headings,
  * speaker cue pill insertion, per-script prompter settings, and debounced auto-save.
  */
@@ -21,7 +21,7 @@ export function createEditorController({
     if (!currentScript) return;
     const text = stripHtml(bodyEl.innerHTML);
     const { totalUnits, isPrimarilyCJK } = countReadableUnits(text);
-    const est = estimateReadSeconds(text, currentScript.settings?.speed || 45);
+    const est = estimateReadSeconds(text, currentScript.settings?.speed ?? 45);
     const unitLabel = isPrimarilyCJK ? i18n.t('charsUnit') : i18n.t('wordsUnit');
     if (statCountEl) statCountEl.textContent = `${totalUnits} ${unitLabel}`;
     if (statTimeEl) statTimeEl.textContent = formatDuration(est);
@@ -32,6 +32,7 @@ export function createEditorController({
     if (saveStatusEl) saveStatusEl.textContent = i18n.t('saving');
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
+      saveTimer = 0;
       await flushSave();
     }, 450);
   }
@@ -39,6 +40,7 @@ export function createEditorController({
   async function flushSave() {
     if (!currentScript) return;
     clearTimeout(saveTimer);
+    saveTimer = 0;
     currentScript.title = titleEl.value.trim() || i18n.t('scriptTitlePlaceholder');
     currentScript.contentHtml = sanitizeHtml(bodyEl.innerHTML);
     currentScript.updatedAt = Date.now();
@@ -47,6 +49,11 @@ export function createEditorController({
   }
 
   function load(script) {
+    // Cancel any pending debounced save so it never fires against the newly loaded script
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = 0;
+    }
     currentScript = {
       ...script,
       settings: { ...DEFAULT_SCRIPT_SETTINGS, ...(script.settings || {}) },
@@ -125,17 +132,40 @@ export function createEditorController({
     } else {
       document.execCommand('formatBlock', false, 'H2');
     }
+    updateStats();
     scheduleSave();
   }
 
   function clearFormatting() {
     bodyEl.focus();
     document.execCommand('removeFormat', false, null);
+
     const sel = window.getSelection();
-    const mark = sel?.anchorNode?.parentElement?.closest('mark, span.text-accent');
-    if (mark && bodyEl.contains(mark)) {
-      mark.replaceWith(...Array.from(mark.childNodes));
+    if (sel && sel.rangeCount > 0) {
+      const range = sel.getRangeAt(0);
+      if (bodyEl.contains(range.commonAncestorContainer)) {
+        // Unwrap ALL mark and span.text-accent elements intersecting the selection (bottom-up)
+        const targets = Array.from(bodyEl.querySelectorAll('mark, span.text-accent'))
+          .filter((el) => {
+            if (range.collapsed) {
+              return el.contains(range.startContainer);
+            }
+            try {
+              return range.intersectsNode(el);
+            } catch {
+              return false;
+            }
+          })
+          .reverse();
+
+        for (const el of targets) {
+          if (el.isConnected && bodyEl.contains(el)) {
+            el.replaceWith(...Array.from(el.childNodes));
+          }
+        }
+      }
     }
+    updateStats();
     scheduleSave();
   }
 

@@ -1,10 +1,10 @@
 /**
- * CueFlow Subtitle Engine (v2.6.0)
+ * CueFlow Subtitle Engine (v3.0.0)
  * - Splits bilingual scripts (繁體中文 + English) into clean, glanceable subtitle chunks
  *   while stripping private stage cues like [PAUSE], [停頓], [SLIDE 2].
  * - Maps chunks onto normalized progress (0..1) so subtitles glide at the exact pace
  *   of the teleprompter / Voice Follow engine with zero recognition typos.
- * - Renders broadcast-grade wrapped subtitles (max 2 lines) directly onto the
+ * - Renders broadcast-grade wrapped subtitles (up to 3 clean lines) directly onto the
  *   recording canvas AFTER mirror restore so text is always readable.
  * - Tracks timestamped cues during recording and builds standard .srt files.
  */
@@ -45,32 +45,20 @@ function splitLongSegment(seg, maxUnits = 30) {
       if (visualLength(part) <= maxUnits) {
         cur = part;
       } else {
-        // Hard wrap by words (Latin) or characters (CJK)
-        const hasSpaces = /\s/.test(part);
-        if (hasSpaces && visualLength(part.split(/\s+/)[0]) < maxUnits) {
-          let line = '';
-          for (const word of part.split(/\s+/)) {
-            const cand = line ? `${line} ${word}` : word;
-            if (visualLength(cand) <= maxUnits) {
-              line = cand;
-            } else {
-              if (line) out.push(line);
-              line = word;
-            }
+        // Wrap mixed CJK + Latin safely by tokenizing CJK chars individually
+        const tokens = tokenizeMixedText(part);
+        let line = '';
+        for (const tok of tokens) {
+          if (/^\s+$/.test(tok) && !line) continue;
+          const cand = line + tok;
+          if (visualLength(cand) <= maxUnits || !line) {
+            line = cand;
+          } else {
+            if (line.trim()) out.push(line.trim());
+            line = /^\s+$/.test(tok) ? '' : tok;
           }
-          cur = line;
-        } else {
-          let line = '';
-          for (const ch of part) {
-            if (visualLength(line + ch) > maxUnits) {
-              out.push(line);
-              line = ch;
-            } else {
-              line += ch;
-            }
-          }
-          cur = line;
         }
+        cur = line;
       }
     }
   }
@@ -79,20 +67,63 @@ function splitLongSegment(seg, maxUnits = 30) {
 }
 
 /**
+ * Tokenizes mixed CJK + Latin strings so every CJK character is individually
+ * breakable while Latin words/numbers stay intact even when spaces are present.
+ */
+function tokenizeMixedText(text = '') {
+  return text.match(/[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]|[^\s\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]+|\s+/g) || [];
+}
+
+/**
+ * Splits bilingual text into sentences without regex lookbehind (compatible with
+ * all Safari / WebKit versions) and splits Chinese `。！？` even with zero spaces.
+ */
+function splitIntoSentences(clean = '') {
+  const sentences = [];
+  let buf = '';
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (ch === '\n') {
+      if (buf.trim()) sentences.push(buf.trim());
+      buf = '';
+      continue;
+    }
+    buf += ch;
+    if (ch === '。' || ch === '！' || ch === '？') {
+      if (buf.trim()) sentences.push(buf.trim());
+      buf = '';
+      continue;
+    }
+    if (ch === '.' || ch === '!' || ch === '?') {
+      const next = clean[i + 1];
+      if (!next || next === ' ' || next === '\t' || next === '\n' || isCJKChar(next)) {
+        if (buf.trim()) sentences.push(buf.trim());
+        buf = '';
+      }
+    }
+  }
+  if (buf.trim()) sentences.push(buf.trim());
+  return sentences;
+}
+
+/**
  * Extracts only spoken body text from script HTML by skipping section headings
  * (h1–h4) so internal outline titles never leak into viewer-facing subtitles.
+ * Uses DOMParser instead of innerHTML to prevent executing inline handlers.
  */
 export function extractSpokenTextFromHtml(html = '') {
-  const div = document.createElement('div');
-  div.innerHTML = html || '';
-  const hasBodyContent = Array.from(div.querySelectorAll('p, li, blockquote'))
+  const doc = new DOMParser().parseFromString(`<div>${html || ''}</div>`, 'text/html');
+  const root = doc.body.firstChild;
+  if (!root) return '';
+
+  const hasBodyContent = Array.from(root.querySelectorAll('p, li, blockquote'))
     .some((el) => (el.textContent || '').replace(/\[[^\]]{1,40}\]/g, '').trim().length > 0);
   if (hasBodyContent) {
-    div.querySelectorAll('h1, h2, h3, h4').forEach((h) => h.remove());
+    root.querySelectorAll('h1, h2, h3, h4').forEach((h) => h.remove());
   }
-  div.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
-  div.querySelectorAll('p, div, li, blockquote').forEach((el) => el.append('\n'));
-  return (div.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+  root.querySelectorAll('br').forEach((br) => br.replaceWith(doc.createTextNode('\n')));
+  root.querySelectorAll('p, div, li, blockquote').forEach((el) => el.appendChild(doc.createTextNode('\n')));
+  return (root.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 export function splitScriptIntoSubtitleChunks(plainText = '') {
@@ -100,20 +131,15 @@ export function splitScriptIntoSubtitleChunks(plainText = '') {
   const clean = String(plainText || '')
     .replace(/\[[^\]]{1,40}\]/g, ' ')
     .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
     .replace(/[ \t]+/g, ' ')
     .trim();
 
   if (!clean) return [];
 
-  // Split by newlines or sentence-ending punctuation while keeping natural endings
-  const rawSentences = clean
-    .split(/(?<=[。！？.!?])\s+|\n+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-
+  const rawSentences = splitIntoSentences(clean);
   const texts = [];
   for (const s of rawSentences) {
-    // Target ~18-24 CJK chars or ~34-42 Latin chars per subtitle cue
     const pieces = splitLongSegment(s, 38);
     texts.push(...pieces);
   }
@@ -146,24 +172,29 @@ function wrapCanvasLines(ctx, text, maxWidth) {
   if (!clean) return [];
   if (ctx.measureText(clean).width <= maxWidth) return [clean];
 
-  const hasCJK = /[\u3400-\u9fff]/.test(clean);
-  const tokens = hasCJK && !/\s/.test(clean) ? Array.from(clean) : clean.split(/(\s+)/);
+  const tokens = tokenizeMixedText(clean);
   const lines = [];
   let current = '';
 
   for (const tok of tokens) {
+    if (/^\s+$/.test(tok) && !current) continue;
     const candidate = current + tok;
     if (ctx.measureText(candidate).width <= maxWidth || !current) {
       current = candidate;
     } else {
-      lines.push(current.trim());
-      current = tok.trimStart();
+      if (current.trim()) lines.push(current.trim());
+      current = /^\s+$/.test(tok) ? '' : tok;
     }
   }
   if (current.trim()) lines.push(current.trim());
 
-  // Cap at 2 clean lines for broadcast legibility (keep most recent tail if longer)
-  return lines.length > 2 ? lines.slice(-2) : lines;
+  // Keep up to 3 clean lines preserving the beginning of the subtitle cue
+  if (lines.length > 3) {
+    const head = lines.slice(0, 3);
+    head[2] = head[2].replace(/…$/, '') + '…';
+    return head;
+  }
+  return lines;
 }
 
 function drawRoundedRect(ctx, x, y, w, h, r) {

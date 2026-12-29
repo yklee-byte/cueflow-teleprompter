@@ -2,12 +2,14 @@ import { drawSubtitleOnCanvas, createSrtTimeline } from './subtitles.js';
 import { fixWebmDuration } from './webmFix.js';
 
 /**
- * Android/iOS-hardened local camera preview & watermark-free aspect-ratio recorder.
- * - Uses a 3-tier getUserMedia fallback cascade for reliable Android Chrome & WebView startup
- * - Waits for video loadedmetadata so preview never stalls on a black frame
- * - Supports instant front <-> back camera switching (flipFacing)
- * - Keeps video frames alive even when preview is hidden ("Hidden" mode)
- * - Composites video onto an offscreen canvas with Fit (full face) or Cover (fill) framing
+ * Android/iOS-hardened local camera preview & watermark-free aspect-ratio recorder (v3.0.0).
+ * - Separates mirrorPreview (CSS selfie view) from mirrorRecord (saved video flip, default false)
+ * - 5-step getUserMedia fallback cascade + loadedmetadata readiness wait
+ * - Guards flipFacing() and stop() safely during active recording
+ * - Keeps video decoding alive in Hidden mode so recorded frames never freeze
+ * - Preserves chosen 16:9 / 9:16 / 1:1 canvas ratio across MediaRecorder fallbacks
+ * - Cleans up canvasStream/drawRaf cleanly on any start failure
+ * - Patches WebM EBML Duration header safely (64KB header slice, zero OOM)
  */
 function pickRecorderMimeType() {
   const candidates = [
@@ -17,7 +19,6 @@ function pickRecorderMimeType() {
     'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
     'video/mp4',
   ];
-  // Prefer mp4 on iOS Safari (where webm recording isn't always playable)
   const ua = navigator.userAgent || '';
   const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const ordered = isIOS
@@ -83,8 +84,9 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
   let selectedAudioId = '';
   let facingMode = 'user'; // 'user' (front selfie) | 'environment' (back camera)
   let mirrorPreview = true;
+  let mirrorRecord = false; // Default false so shirts/text/whiteboards stay readable!
   let aspect = '16:9';
-  let fitMode = 'cover'; // 'cover' (full-bleed exact aspect ratio) | 'contain' (full uncropped face)
+  let fitMode = 'cover'; // 'cover' (full-bleed ratio, zero black bars) | 'contain' (full uncropped face)
   let isRecording = false;
   let isActive = false;
   let usedCanvasStream = false;
@@ -94,7 +96,22 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
   const srtTimeline = createSrtTimeline();
 
   function emitState() {
-    onStateChange?.({ isActive, isRecording, aspect, fitMode, mirrorPreview, facingMode });
+    onStateChange?.({ isActive, isRecording, aspect, fitMode, mirrorPreview, mirrorRecord, facingMode });
+  }
+
+  function cleanupRecordingResources() {
+    if (drawRaf) {
+      cancelAnimationFrame(drawRaf);
+      drawRaf = 0;
+    }
+    if (canvasStream) {
+      canvasStream.getTracks().forEach((t) => t.stop());
+      canvasStream = null;
+    }
+    recorder = null;
+    isRecording = false;
+    usedCanvasStream = false;
+    activeStopPromise = null;
   }
 
   async function listDevices() {
@@ -120,7 +137,6 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
     }
 
     const attempts = [
-      // Attempt 1: Crisp, Android-friendly 720p with echo cancellation
       {
         video: {
           ...(selectedVideoId ? { deviceId: { exact: selectedVideoId } } : { facingMode: { ideal: facingMode } }),
@@ -133,17 +149,14 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
           noiseSuppression: true,
         },
       },
-      // Attempt 2: Simple facingMode + default audio
       {
         video: { facingMode: { ideal: facingMode } },
         audio: true,
       },
-      // Attempt 3: Bare minimum video + audio
       {
         video: true,
         audio: true,
       },
-      // Attempt 4: Video-only (in case microphone permission was denied or busy)
       {
         video: { facingMode: { ideal: facingMode } },
         audio: false,
@@ -160,7 +173,6 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
         return await navigator.mediaDevices.getUserMedia(constraints);
       } catch (err) {
         lastError = err;
-        // Stop immediately only if the user explicitly blocked permission
         if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
           throw err;
         }
@@ -170,6 +182,7 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
   }
 
   async function start(options = {}) {
+    if (isRecording) return listDevices();
     if (options.videoId !== undefined) selectedVideoId = options.videoId;
     if (options.audioId !== undefined) selectedAudioId = options.audioId;
     if (options.facingMode !== undefined) facingMode = options.facingMode;
@@ -206,7 +219,6 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
       }
     }
 
-    // Track real active facingMode if reported by hardware
     const vTrack = stream.getVideoTracks()[0];
     const reportedFacing = vTrack?.getSettings?.()?.facingMode;
     if (reportedFacing === 'user' || reportedFacing === 'environment') {
@@ -220,11 +232,12 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
   }
 
   async function flipFacing() {
+    if (isRecording) return null; // Never mutate active recording state!
     const nextFacing = facingMode === 'user' ? 'environment' : 'user';
-    selectedVideoId = ''; // Clear explicit deviceId so facingMode takes effect
+    selectedVideoId = '';
     facingMode = nextFacing;
     mirrorPreview = nextFacing === 'user';
-    if (isActive && !isRecording) {
+    if (isActive) {
       return start({ facingMode: nextFacing });
     }
     emitState();
@@ -251,26 +264,36 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
     isActive = false;
   }
 
-  function stop() {
+  async function stop() {
     if (isRecording) {
-      try { recorder?.stop(); } catch { /* ignore */ }
+      await stopRecording();
     }
     stopStreamOnly();
     emitState();
   }
 
   function setMirror(val) {
-    mirrorPreview = Boolean(val);
+    const next = Boolean(val);
+    if (next === mirrorPreview) return;
+    mirrorPreview = next;
+    emitState();
+  }
+
+  function setMirrorRecord(val) {
+    const next = Boolean(val);
+    if (next === mirrorRecord) return;
+    mirrorRecord = next;
     emitState();
   }
 
   function setAspect(nextAspect) {
+    if (nextAspect === aspect) return;
     aspect = nextAspect;
     emitState();
   }
 
   function setFitMode(nextFit) {
-    const normalized = nextFit === 'cover' ? 'cover' : 'contain';
+    const normalized = nextFit === 'contain' ? 'contain' : 'cover';
     if (normalized === fitMode) return;
     fitMode = normalized;
     emitState();
@@ -324,26 +347,26 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
       }
 
       ctx.save();
-      if (mirrorPreview) {
+      if (mirrorRecord) {
         ctx.translate(w, 0);
         ctx.scale(-1, 1);
       }
       ctx.drawImage(previewVideoEl, sx, sy, sw, sh, dx, dy, dw, dh);
       ctx.restore();
 
-      // Burn crisp broadcast subtitles AFTER mirror restore so text is always readable!
+      // Burn subtitles AFTER mirror restore so text is always readable,
+      // and always close SRT cue immediately when subtitles are toggled OFF.
       const sub = getSubtitle?.();
       if (sub && sub.enabled && sub.text) {
         drawSubtitleOnCanvas(ctx, w, h, sub.text, { style: sub.style, size: sub.size });
         srtTimeline.pushText(sub.text);
-      } else if (sub && sub.enabled) {
+      } else {
         srtTimeline.pushText('');
       }
 
       if (isRecording) drawRaf = requestAnimationFrame(drawFrame);
     };
 
-    // Draw one initial frame synchronously so MediaRecorder locks onto the exact canvas aspect ratio immediately
     isRecording = true;
     recordStartTime = Date.now();
     srtTimeline.start(recordStartTime);
@@ -366,7 +389,6 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
     const mimeType = pickRecorderMimeType();
     chunks = [];
 
-    // Try multiple configurations on canvasStream FIRST so we NEVER drop the chosen 16:9 / 9:16 / 1:1 ratio!
     const recorderAttempts = usedCanvasStream
       ? [
           () => mimeType ? new MediaRecorder(canvasStream, { mimeType, videoBitsPerSecond: 2_500_000 }) : null,
@@ -388,13 +410,13 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
           break;
         }
       } catch {
-        // try next fallback while keeping canvasStream whenever possible
+        // try next fallback while preserving canvasStream whenever possible
       }
     }
 
     if (!recorder) {
-      isRecording = false;
-      if (drawRaf) { cancelAnimationFrame(drawRaf); drawRaf = 0; }
+      cleanupRecordingResources();
+      emitState();
       return false;
     }
 
@@ -405,8 +427,15 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
     try {
       recorder.start(500);
     } catch {
-      recorder.start();
+      try {
+        recorder.start();
+      } catch {
+        cleanupRecordingResources();
+        emitState();
+        return false;
+      }
     }
+
     emitState();
     return true;
   }
@@ -419,12 +448,16 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
       const started = recordStartTime;
       const activeRecorder = recorder;
       const capturedChunks = chunks;
+      const capturedUsedCanvas = usedCanvasStream;
       let finalized = false;
+      let idleTimer = 0;
 
       const finalize = async () => {
         if (finalized) return;
         finalized = true;
-        clearTimeout(safetyTimer);
+        clearTimeout(idleTimer);
+        clearTimeout(hardCapTimer);
+
         if (drawRaf) {
           cancelAnimationFrame(drawRaf);
           drawRaf = 0;
@@ -435,19 +468,12 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
         const elapsedMs = Math.max(500, Date.now() - started);
         const durationSec = Math.max(1, Math.round(elapsedMs / 1000));
         const srt = srtTimeline.finish(Date.now());
-        const outWidth = usedCanvasStream ? lastRecordW : (previewVideoEl?.videoWidth || lastRecordW);
-        const outHeight = usedCanvasStream ? lastRecordH : (previewVideoEl?.videoHeight || lastRecordH);
+        const outWidth = capturedUsedCanvas ? lastRecordW : (previewVideoEl?.videoWidth || lastRecordW);
+        const outHeight = capturedUsedCanvas ? lastRecordH : (previewVideoEl?.videoHeight || lastRecordH);
 
         chunks = [];
-        recorder = null;
-        isRecording = false;
-        activeStopPromise = null;
-        if (canvasStream) {
-          canvasStream.getTracks().forEach((t) => t.stop());
-          canvasStream = null;
-        }
+        cleanupRecordingResources();
 
-        // Patch WebM EBML Duration header so seekbars never drift or show Infinity!
         const blob = ext === 'webm' ? await fixWebmDuration(rawBlob, elapsedMs) : rawBlob;
 
         emitState();
@@ -459,13 +485,24 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
           aspect,
           width: outWidth,
           height: outHeight,
-          usedCanvasStream,
+          usedCanvasStream: capturedUsedCanvas,
           srt,
         });
       };
 
-      // Safety timeout so Android WebView can NEVER hang forever if onstop never fires
-      const safetyTimer = setTimeout(finalize, 2500);
+      const resetIdleTimer = () => {
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(finalize, 2000);
+      };
+
+      // Reset idle timeout whenever final chunks arrive; hard cap at 6s so Android WebView can never hang
+      const origData = activeRecorder.ondataavailable;
+      activeRecorder.ondataavailable = (e) => {
+        origData?.(e);
+        resetIdleTimer();
+      };
+      const hardCapTimer = setTimeout(finalize, 6000);
+      resetIdleTimer();
 
       activeRecorder.onstop = finalize;
       try {
@@ -488,6 +525,7 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
     flipFacing,
     stop,
     setMirror,
+    setMirrorRecord,
     setAspect,
     setFitMode,
     startRecording,
@@ -498,6 +536,7 @@ export function createCameraManager({ previewVideoEl, onStateChange, getSubtitle
       aspect,
       fitMode,
       mirrorPreview,
+      mirrorRecord,
       facingMode,
       selectedVideoId,
       selectedAudioId,
